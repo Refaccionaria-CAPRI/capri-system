@@ -1,0 +1,796 @@
+// ===================== ALMACENES DE DATOS =====================
+const DB = {
+  usuarios: [{ user: 'admin', pass: '1234' }],
+  productos: [
+    { id: 'P001', nombre: 'Bomba de agua 1HP', categoria: 'Bombas', marca: 'Capri', modelo: 'BA-100', caracteristicas: '125W, 110V, monofásica', costo: 850, precio: 1200, stock: 15, stockMin: 4, proveedorId: 'PR01' },
+    { id: 'P002', nombre: 'Filtro de sedimentos 10"', categoria: 'Filtros', marca: 'AquaPure', modelo: 'FS-10', caracteristicas: 'Polipropileno, rosca 3/4"', costo: 210, precio: 350, stock: 42, stockMin: 10, proveedorId: 'PR03' },
+    { id: 'P003', nombre: 'Tubería PVC 1/2"', categoria: 'Tubería', marca: 'Pavco', modelo: 'PVC-12', caracteristicas: 'Tramo 3m, alta presión', costo: 55, precio: 95, stock: 80, stockMin: 20, proveedorId: 'PR03' },
+    { id: 'P004', nombre: 'Válvula de bola 1"', categoria: 'Refacciones', marca: 'Capri', modelo: 'VB-100', caracteristicas: 'Latón cromado, palanca', costo: 130, precio: 220, stock: 30, stockMin: 8, proveedorId: 'PR02' },
+    { id: 'P005', nombre: 'Manómetro 0-100 PSI', categoria: 'Refacciones', marca: 'Wika', modelo: 'M100', caracteristicas: 'Carcasa acero inox', costo: 320, precio: 480, stock: 12, stockMin: 5, proveedorId: 'PR02' },
+    { id: 'P006', nombre: 'Bomba sumergible 3/4HP', categoria: 'Bombas', marca: 'Capri', modelo: 'BS-34', caracteristicas: 'Inoxidable, 220V', costo: 1750, precio: 2450, stock: 8, stockMin: 3, proveedorId: 'PR01' }
+  ],
+  proveedores: [
+    { id: 'PR01', nombre: 'Hidráulica del Norte S.A.' },
+    { id: 'PR02', nombre: 'Refacciones Industriales MX' },
+    { id: 'PR03', nombre: 'Plásticos y Tuberías del Bajío' }
+  ],
+  pedidos: [],
+  clientes: [],
+  facturas: [],
+  ordenesCompra: []
+};
+
+let carrito = JSON.parse(localStorage.getItem('capri-carrito') || '[]');
+let adminAutenticado = false;
+let apiConectada = false;
+const API_URL = window.location.pathname.split('/').includes('pages') ? '../api/index.php' : 'api/index.php';
+
+// ===================== UTILIDADES =====================
+function toast(msg) {
+  const t = document.createElement('div');
+  t.className = 'toast';
+  t.textContent = msg;
+  document.body.appendChild(t);
+  setTimeout(() => t.remove(), 2600);
+}
+
+function fechaHoy() {
+  return new Date().toISOString().split('T')[0];
+}
+
+async function solicitarAPI(ruta, datos, metodo = 'GET') {
+  const opciones = { method: metodo, credentials: 'same-origin', headers: {} };
+  if (datos) {
+    opciones.headers['Content-Type'] = 'application/json';
+    opciones.body = JSON.stringify(datos);
+  }
+  const response = await fetch(`${API_URL}?ruta=${encodeURIComponent(ruta)}`, opciones);
+  const resultado = await response.json();
+  if (!response.ok) throw new Error(resultado.error || 'No se pudo completar la solicitud.');
+  return resultado;
+}
+
+async function cargarDatosMariaDB() {
+  const resultado = await solicitarAPI('productos');
+  DB.productos = resultado.productos;
+  DB.proveedores = resultado.proveedores;
+  apiConectada = true;
+  const avisoLogin = document.getElementById('login-hint');
+  if (avisoLogin) avisoLogin.textContent = 'Acceso con el administrador configurado para MariaDB.';
+}
+
+// ===================== NAVEGACIÓN / LOGIN =====================
+function irCliente(winId) {
+  document.getElementById('pantalla-login').classList.add('hidden');
+  document.getElementById('vista-admin').classList.add('hidden');
+  document.getElementById('vista-cliente').classList.remove('hidden');
+  document.getElementById('btn-acceso-admin').classList.remove('hidden');
+  document.getElementById('btn-cerrar-admin').classList.add('hidden');
+  adminAutenticado = false;
+
+  document.querySelectorAll('.win-cliente').forEach(el => el.classList.add('hidden'));
+  document.getElementById('win-' + winId).classList.remove('hidden');
+  document.querySelectorAll('#vista-cliente .sub-nav button').forEach(b => {
+    b.classList.toggle('active', b.id === 'btn-' + winId);
+  });
+  if (document.getElementById('client-tools-menu')) toggleClientTools(false);
+}
+
+function toggleClientTools(forceOpen) {
+  const menu = document.getElementById('client-tools-menu');
+  const button = document.getElementById('client-tools-toggle');
+  if (!menu || !button) return;
+  const abrir = typeof forceOpen === 'boolean' ? forceOpen : menu.classList.contains('hidden');
+  menu.classList.toggle('hidden', !abrir);
+  button.setAttribute('aria-expanded', String(abrir));
+}
+
+function seleccionarHerramienta(winId) {
+  irCliente(winId);
+  document.getElementById('vista-cliente').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function aplicarTema(tema) {
+  const claro = tema === 'light';
+  document.body.classList.toggle('light-mode', claro);
+  document.querySelectorAll('#theme-toggle, #mobile-theme-toggle').forEach(button => {
+    button.textContent = claro ? '☀' : '☾';
+    button.setAttribute('aria-label', claro ? 'Activar modo oscuro' : 'Activar modo claro');
+    button.setAttribute('aria-pressed', String(claro));
+  });
+}
+
+function toggleTheme() {
+  const tema = document.body.classList.contains('light-mode') ? 'dark' : 'light';
+  localStorage.setItem('capri-theme', tema);
+  aplicarTema(tema);
+}
+
+function mostrarLogin() {
+  document.getElementById('pantalla-login').classList.remove('hidden');
+  cambiarPestanaLogin('login');
+  document.getElementById('adm-usuario').focus();
+}
+
+function cerrarLogin() {
+  document.getElementById('pantalla-login').classList.add('hidden');
+}
+
+function cerrarLoginSiFondo(event) {
+  if (event.target.id === 'pantalla-login') cerrarLogin();
+}
+
+function cambiarPestanaLogin(pestana) {
+  const registro = pestana === 'registro';
+  document.getElementById('panel-login').classList.toggle('hidden', registro);
+  document.getElementById('panel-registro').classList.toggle('hidden', !registro);
+  document.getElementById('tab-login').classList.toggle('active', !registro);
+  document.getElementById('tab-registro').classList.toggle('active', registro);
+  document.getElementById('tab-login').setAttribute('aria-selected', String(!registro));
+  document.getElementById('tab-registro').setAttribute('aria-selected', String(registro));
+}
+
+async function registrarCliente(event) {
+  event.preventDefault();
+  const nombre = document.getElementById('reg-nombre').value.trim();
+  const email = document.getElementById('reg-email').value.trim().toLowerCase();
+  const password = document.getElementById('reg-password').value;
+  if (apiConectada) {
+    try {
+      await solicitarAPI('clientes', { nombre, email, password }, 'POST');
+    } catch (error) {
+      toast(error.message);
+      return;
+    }
+    event.target.reset();
+    cerrarLogin();
+    toast('Cuenta de cliente guardada en MariaDB.');
+    return;
+  }
+  if (DB.clientes.some(cliente => cliente.email === email)) {
+    toast('Ya existe una cuenta con ese correo.');
+    return;
+  }
+  DB.clientes.push({ nombre, email, password });
+  event.target.reset();
+  cerrarLogin();
+  toast('Cuenta de cliente creada correctamente.');
+}
+
+function volverAlCliente() {
+  irCliente('cli-catalogo');
+}
+
+function navegarInicio() {
+  irCliente('cli-catalogo');
+  document.getElementById('inicio').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function navegarCatalogo() {
+  irCliente('cli-catalogo');
+  document.getElementById('win-cli-catalogo').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function navegarContacto() {
+  document.getElementById('contacto').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function abrirCarrito() {
+  document.getElementById('carrito-overlay').classList.remove('hidden');
+  document.body.classList.add('cart-open');
+  document.querySelector('.cart-drawer-close').focus();
+}
+
+function cerrarCarrito() {
+  document.getElementById('carrito-overlay').classList.add('hidden');
+  document.body.classList.remove('cart-open');
+}
+
+function cerrarCarritoSiFondo(event) {
+  if (event.target.id === 'carrito-overlay') cerrarCarrito();
+}
+
+async function verificarAccesoAdmin() {
+  const u = document.getElementById('adm-usuario').value.trim();
+  const p = document.getElementById('adm-password').value.trim();
+  if (apiConectada) {
+    try {
+      await solicitarAPI('login', { usuario: u, password: p }, 'POST');
+    } catch (error) {
+      toast(error.message);
+      return;
+    }
+    try {
+      const datosPedidos = await solicitarAPI('pedidos');
+      DB.pedidos = datosPedidos.pedidos;
+    } catch (error) {
+      toast(`La sesión inició, pero no se cargaron los pedidos: ${error.message}`);
+    }
+    adminAutenticado = true;
+    cerrarLogin();
+    document.getElementById('vista-cliente').classList.add('hidden');
+    document.getElementById('vista-admin').classList.remove('hidden');
+    document.getElementById('btn-acceso-admin').classList.add('hidden');
+    document.getElementById('btn-cerrar-admin').classList.remove('hidden');
+    refrescarTodo();
+    irAdmin('adm-catalogo');
+    toast('Acceso concedido. Sesión segura con MariaDB.');
+    return;
+  }
+  const ok = DB.usuarios.some(x => x.user === u && x.pass === p);
+  if (!ok) {
+    toast('Credenciales inválidas');
+    return;
+  }
+  adminAutenticado = true;
+  cerrarLogin();
+  document.getElementById('vista-cliente').classList.add('hidden');
+  document.getElementById('vista-admin').classList.remove('hidden');
+  document.getElementById('btn-acceso-admin').classList.add('hidden');
+  document.getElementById('btn-cerrar-admin').classList.remove('hidden');
+  irAdmin('adm-catalogo');
+  toast('Acceso concedido. Bienvenido Admin.');
+}
+
+function cerrarSesionAdmin() {
+  if (apiConectada) solicitarAPI('logout', {}, 'POST').catch(() => {});
+  adminAutenticado = false;
+  irCliente('cli-catalogo');
+  toast('Sesión de administrador cerrada');
+}
+
+function irAdmin(winId) {
+  if (!adminAutenticado) { mostrarLogin(); return; }
+  document.querySelectorAll('.win-admin').forEach(el => el.classList.add('hidden'));
+  document.getElementById('win-' + winId).classList.remove('hidden');
+  document.querySelectorAll('#vista-admin .sub-nav button').forEach(b => {
+    b.classList.toggle('active', b.id === 'btn-' + winId);
+  });
+  if (winId === 'adm-oc') actualizarCostoOC();
+}
+
+// ===================== CATÁLOGO =====================
+function renderCatalogo(modo = 'cli') {
+  const esCli = modo === 'cli';
+  const q = (document.getElementById(esCli ? 'filtro-busqueda' : 'filtro-busqueda-admin').value || '').toLowerCase();
+  const cat = document.getElementById(esCli ? 'filtro-categoria' : 'filtro-categoria-admin').value;
+  const grid = document.getElementById(esCli ? 'catalogo-grid-cli' : 'catalogo-grid-admin');
+
+  const filtrados = DB.productos.filter(p => {
+    const texto = `${p.nombre} ${p.caracteristicas} ${p.marca || ''} ${p.modelo || ''}`.toLowerCase();
+    const matchQ = texto.includes(q);
+    const matchCat = !cat || p.categoria === cat;
+    return matchQ && matchCat;
+  });
+
+  if (!filtrados.length) {
+    grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;padding:30px;color:var(--muted);">No se encontraron productos.</div>`;
+  } else {
+    grid.innerHTML = filtrados.map(p => `
+      <div class="product-card">
+        <div>
+          <div class="product-cat">${p.categoria} · ${p.id}</div>
+          <h3>${p.nombre}</h3>
+          <div class="product-desc">${p.caracteristicas}</div>
+          <div style="font-size:0.75rem;color:var(--muted);margin-bottom:6px;">Marca: ${p.marca || '—'} · Modelo: ${p.modelo || '—'}</div>
+          <div style="font-size:0.78rem;color:${p.stock > 0 ? '#4ade80' : '#f87171'};font-weight:600;">
+            ${p.stock > 0 ? `Stock: ${p.stock} ${p.stock <= p.stockMin ? '⚠️ (bajo)' : ''}` : 'Sin stock'}
+          </div>
+        </div>
+        <div class="product-footer">
+          <span class="price">$${p.precio.toLocaleString()}</span>
+          ${esCli
+            ? `<button class="btn btn-primary btn-sm" ${p.stock <= 0 ? 'disabled' : ''} onclick="agregarAlCarrito('${p.id}')">+ Agregar</button>`
+            : `<span class="pill pill-red">Inventario</span>`}
+        </div>
+      </div>
+    `).join('');
+  }
+
+  if (!esCli) renderTablaInventario();
+}
+
+function renderTablaInventario() {
+  const tbl = document.getElementById('tabla-inventario-admin');
+  tbl.innerHTML = `
+    <thead>
+      <tr>
+        <th>SKU</th><th>Producto</th><th>Categoría</th><th>Marca/Modelo</th>
+        <th>Costo</th><th>Precio</th><th>Margen</th><th>Stock</th><th>Mín.</th><th>Proveedor</th>
+      </tr>
+    </thead>
+    <tbody>
+      ${DB.productos.map(p => {
+        const prov = DB.proveedores.find(x => x.id === p.proveedorId);
+        const margen = p.precio > 0 ? Math.round(((p.precio - p.costo) / p.precio) * 100) : 0;
+        return `<tr>
+          <td><strong>${p.id}</strong></td>
+          <td>${p.nombre}</td>
+          <td>${p.categoria}</td>
+          <td>${p.marca || '—'} / ${p.modelo || '—'}</td>
+          <td>$${(p.costo || 0).toLocaleString()}</td>
+          <td>$${p.precio.toLocaleString()}</td>
+          <td>${margen}%</td>
+          <td><span class="pill ${p.stock <= p.stockMin ? 'pill-warn' : 'pill-ok'}">${p.stock}</span></td>
+          <td>${p.stockMin || 0}</td>
+          <td>${prov ? prov.nombre : '—'}</td>
+        </tr>`;
+      }).join('')}
+    </tbody>`;
+}
+
+// ===================== CARRITO / PEDIDO CLIENTE =====================
+function agregarAlCarrito(id) {
+  const prod = DB.productos.find(p => p.id === id);
+  if (!prod) return;
+  const existente = carrito.find(i => i.id === id);
+  if (existente) {
+    if (existente.cant >= prod.stock) { toast('Stock máximo alcanzado'); return; }
+    existente.cant++;
+  } else {
+    carrito.push({ ...prod, cant: 1 });
+  }
+  actualizarCarritoUI();
+  toast(`Agregado: ${prod.nombre}`);
+}
+
+function actualizarCarritoUI() {
+  const totalItems = carrito.reduce((s, i) => s + i.cant, 0);
+  localStorage.setItem('capri-carrito', JSON.stringify(carrito));
+  ['cart-count', 'mobile-cart-count'].forEach(id => {
+    const contador = document.getElementById(id);
+    if (contador) contador.textContent = totalItems;
+  });
+  const contenedores = [document.getElementById('carrito-lista'), document.getElementById('carrito-preview-lista')].filter(Boolean);
+  if (!carrito.length) {
+    contenedores.forEach(cont => { cont.innerHTML = '<p class="cart-empty">Tu carrito está vacío. Agrega productos desde el catálogo.</p>'; });
+    return;
+  }
+  const subtotal = carrito.reduce((s, i) => s + i.precio * i.cant, 0);
+  const iva = subtotal * 0.16;
+  const total = subtotal + iva;
+  const filas = carrito.map(i => `
+    <div class="cart-item-row">
+      <div><strong>${i.nombre}</strong><div class="cart-item-price">$${i.precio.toLocaleString()} c/u</div></div>
+      <div class="cart-item-controls">
+        <button class="btn btn-outline btn-sm" onclick="cambiarCantidad('${i.id}', -1)" aria-label="Quitar una unidad">−</button>
+        <span>${i.cant}</span>
+        <button class="btn btn-outline btn-sm" onclick="cambiarCantidad('${i.id}', 1)" aria-label="Agregar una unidad">+</button>
+        <button class="btn btn-outline btn-sm cart-remove" onclick="quitarDelCarrito('${i.id}')" aria-label="Eliminar producto">×</button>
+      </div>
+    </div>
+  `).join('');
+  const resumen = `
+    <div class="cart-summary">
+      <div><span>Subtotal:</span><strong>$${subtotal.toLocaleString()}</strong></div>
+      <div><span>IVA (16%):</span><strong>$${iva.toLocaleString()}</strong></div>
+      <div class="cart-total"><span>Total:</span><strong>$${total.toLocaleString()}</strong></div>
+    </div>`;
+  contenedores.forEach(cont => {
+    const esDrawer = cont.id === 'carrito-preview-lista';
+    cont.innerHTML = filas + resumen;
+    if (esDrawer) cont.querySelectorAll('.cart-item-controls button').forEach(button => button.remove());
+  });
+}
+function cambiarCantidad(id, delta) {
+  const item = carrito.find(i => i.id === id);
+  if (!item) return;
+  const prod = DB.productos.find(p => p.id === id);
+  const nueva = item.cant + delta;
+  if (nueva <= 0) { quitarDelCarrito(id); return; }
+  if (nueva > prod.stock) { toast('Stock máximo alcanzado'); return; }
+  item.cant = nueva;
+  actualizarCarritoUI();
+}
+
+function quitarDelCarrito(id) {
+  carrito = carrito.filter(i => i.id !== id);
+  actualizarCarritoUI();
+}
+
+async function registrarPedidoMariaDB() {
+  const datos = {
+    cliente: document.getElementById('cli-nombre').value.trim() || 'Cliente Capri',
+    rfc: document.getElementById('cli-rfc').value.trim(),
+    correo: document.getElementById('cli-correo').value.trim(),
+    telefono: document.getElementById('cli-telefono').value.trim(),
+    direccion: document.getElementById('cli-direccion').value.trim(),
+    metodoPago: document.getElementById('cli-metodo-pago').value,
+    fechaEntrega: document.getElementById('cli-fecha-entrega').value || fechaHoy(),
+    observaciones: document.getElementById('cli-observaciones').value.trim(),
+    items: carrito.map(item => ({ id: item.id, cant: item.cant }))
+  };
+  try {
+    const resultado = await solicitarAPI('pedidos', datos, 'POST');
+    DB.pedidos.push(resultado.pedido);
+    carrito = [];
+    actualizarCarritoUI();
+    toast(`Pedido ${resultado.pedido.id} guardado en MariaDB.`);
+    try {
+      const inventario = await solicitarAPI('productos');
+      DB.productos = inventario.productos;
+      DB.proveedores = inventario.proveedores;
+    } catch (_) { /* El pedido ya quedó guardado; refrescar el inventario es opcional. */ }
+    if (!document.getElementById('vista-cliente')) {
+      document.getElementById('pedido-confirmado').classList.remove('hidden');
+      document.getElementById('win-cli-carrito').classList.add('hidden');
+      return;
+    }
+    refrescarTodo();
+    irCliente('cli-elaborar');
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
+async function registrarPedidoCliente() {
+  if (!carrito.length) { toast('Agrega al menos un producto al carrito.'); return; }
+  if (apiConectada) {
+    await registrarPedidoMariaDB();
+    return;
+  }
+  const subtotal = carrito.reduce((s, i) => s + i.precio * i.cant, 0);
+  const iva = subtotal * 0.16;
+  const total = subtotal + iva;
+
+  const pedido = {
+    id: 'PED-' + String(DB.pedidos.length + 1).padStart(3, '0'),
+    fecha: fechaHoy(),
+    cliente: document.getElementById('cli-nombre').value.trim() || 'Cliente Capri',
+    rfc: document.getElementById('cli-rfc').value.trim() || 'CAPR900101ABC',
+    correo: document.getElementById('cli-correo').value.trim(),
+    telefono: document.getElementById('cli-telefono').value.trim(),
+    direccion: document.getElementById('cli-direccion').value.trim(),
+    metodoPago: document.getElementById('cli-metodo-pago').value,
+    fechaEntrega: document.getElementById('cli-fecha-entrega').value || fechaHoy(),
+    observaciones: document.getElementById('cli-observaciones').value.trim(),
+    items: carrito.map(i => ({ id: i.id, nombre: i.nombre, cant: i.cant, precio: i.precio })),
+    subtotal, iva, total,
+    facturado: false
+  };
+
+  carrito.forEach(i => {
+    const prod = DB.productos.find(p => p.id === i.id);
+    if (prod) prod.stock = Math.max(0, prod.stock - i.cant);
+  });
+
+  DB.pedidos.push(pedido);
+  carrito = [];
+  actualizarCarritoUI();
+  toast(`Pedido ${pedido.id} registrado correctamente.`);
+  if (!document.getElementById('vista-cliente')) {
+    document.getElementById('pedido-confirmado').classList.remove('hidden');
+    document.getElementById('win-cli-carrito').classList.add('hidden');
+    return;
+  }
+  refrescarTodo();
+  irCliente('cli-elaborar');
+}
+
+// ===================== FACTURACIÓN CLIENTE =====================
+function elaborarFacturaCliente() {
+  const pedidoId = document.getElementById('cli-pedido-facturar').value;
+  if (!pedidoId) { toast('No hay pedidos pendientes de facturar.'); return; }
+  const pedido = DB.pedidos.find(p => p.id === pedidoId);
+  if (!pedido) return;
+
+  const factura = {
+    id: 'FAC-' + String(DB.facturas.length + 1).padStart(3, '0'),
+    fecha: fechaHoy(),
+    pedidoId: pedido.id,
+    rfc: document.getElementById('cli-fact-rfc').value.trim() || pedido.rfc,
+    razon: document.getElementById('cli-fact-razon').value.trim(),
+    regimen: document.getElementById('cli-fact-regimen').value,
+    cp: document.getElementById('cli-fact-cp').value.trim(),
+    uso: document.getElementById('cli-fact-uso').value,
+    formaPago: document.getElementById('cli-fact-forma').value,
+    metodoPago: 'PUE - Pago en una sola exhibición',
+    correo: document.getElementById('cli-fact-correo').value.trim(),
+    subtotal: pedido.subtotal,
+    iva: pedido.iva,
+    total: pedido.total,
+    estado: 'Timbrada'
+  };
+  pedido.facturado = true;
+  DB.facturas.push(factura);
+  toast(`Factura ${factura.id} elaborada y timbrada.`);
+  refrescarTodo();
+}
+
+function consultarFacturaCliente() {
+  const q = (document.getElementById('cli-buscar-factura').value || '').trim().toLowerCase();
+  const cont = document.getElementById('cli-resultado-facturas');
+  const encontradas = DB.facturas.filter(f =>
+    f.rfc.toLowerCase().includes(q) || f.pedidoId.toLowerCase().includes(q) || f.id.toLowerCase().includes(q) || f.razon.toLowerCase().includes(q)
+  );
+  if (!encontradas.length) {
+    cont.innerHTML = '<span class="pill pill-warn">Sin resultados</span> No se encontraron facturas.';
+    return;
+  }
+  cont.innerHTML = encontradas.map(f => `
+    <div style="background:var(--surface-2);padding:12px;border-radius:10px;border:1px solid var(--border);margin-bottom:10px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+        <strong style="color:#f87171;">${f.id}</strong>
+        <span class="pill pill-ok">${f.estado}</span>
+      </div>
+      <div style="font-size:0.84rem;color:var(--muted);line-height:1.5;">
+        <div>Pedido: <strong>${f.pedidoId}</strong> · Fecha: ${f.fecha}</div>
+        <div>RFC: <strong>${f.rfc}</strong> · Razón: ${f.razon}</div>
+        <div>Régimen: ${f.regimen} · CP: ${f.cp}</div>
+        <div>Uso CFDI: ${f.uso} · Forma pago: ${f.formaPago}</div>
+        <div>Subtotal: $${f.subtotal.toLocaleString()} · IVA: $${f.iva.toLocaleString()} · <strong style="color:#f87171;">Total: $${f.total.toLocaleString()}</strong></div>
+      </div>
+    </div>
+  `).join('');
+}
+
+// ===================== ADMIN: ALTA PRODUCTO =====================
+function altaProductoAdmin() {
+  const id = document.getElementById('adm-prod-id').value.trim() || ('P' + String(DB.productos.length + 1).padStart(3, '0'));
+  const nombre = document.getElementById('adm-prod-nombre').value.trim();
+  const cat = document.getElementById('adm-prod-cat').value;
+  const marca = document.getElementById('adm-prod-marca').value.trim();
+  const modelo = document.getElementById('adm-prod-modelo').value.trim();
+  const carac = document.getElementById('adm-prod-carac').value.trim();
+  const costo = parseFloat(document.getElementById('adm-prod-costo').value) || 0;
+  const precio = parseFloat(document.getElementById('adm-prod-precio').value) || 0;
+  const stock = parseInt(document.getElementById('adm-prod-stock').value, 10) || 0;
+  const stockMin = parseInt(document.getElementById('adm-prod-stock-min').value, 10) || 0;
+  const proveedorId = document.getElementById('adm-prod-proveedor').value;
+
+  if (!nombre) { toast('Ingresa el nombre del producto.'); return; }
+  if (DB.productos.some(p => p.id === id)) { toast('Ese SKU ya existe.'); return; }
+
+  const nuevo = {
+    id, nombre, categoria: cat, marca, modelo, caracteristicas: carac,
+    costo, precio, stock, stockMin, proveedorId
+  };
+  DB.productos.push(nuevo);
+  document.getElementById('adm-prod-id').value = '';
+  document.getElementById('adm-prod-nombre').value = '';
+  document.getElementById('adm-prod-marca').value = '';
+  document.getElementById('adm-prod-modelo').value = '';
+  document.getElementById('adm-prod-carac').value = '';
+  toast(`Producto ${nuevo.id} dado de alta.`);
+  refrescarTodo();
+}
+
+// ===================== ADMIN: ORDEN DE COMPRA =====================
+function actualizarCostoOC() {
+  const prodId = document.getElementById('adm-oc-producto').value;
+  const prod = DB.productos.find(p => p.id === prodId);
+  if (prod) {
+    document.getElementById('adm-oc-costo').value = prod.costo || 0;
+  }
+  calcularTotalOC();
+}
+
+function calcularTotalOC() {
+  const cant = parseInt(document.getElementById('adm-oc-cantidad').value, 10) || 0;
+  const costo = parseFloat(document.getElementById('adm-oc-costo').value) || 0;
+  const subtotal = cant * costo;
+  const iva = subtotal * 0.16;
+  const total = subtotal + iva;
+  document.getElementById('adm-oc-subtotal').textContent = '$' + subtotal.toLocaleString();
+  document.getElementById('adm-oc-iva').textContent = '$' + iva.toLocaleString();
+  document.getElementById('adm-oc-total').textContent = '$' + total.toLocaleString();
+}
+
+function confirmarOCAdmin() {
+  const prodId = document.getElementById('adm-oc-producto').value;
+  const provId = document.getElementById('adm-oc-proveedor').value;
+  const cant = parseInt(document.getElementById('adm-oc-cantidad').value, 10) || 0;
+  const costo = parseFloat(document.getElementById('adm-oc-costo').value) || 0;
+  const prod = DB.productos.find(p => p.id === prodId);
+  const prov = DB.proveedores.find(p => p.id === provId);
+  if (!prod || !prov || cant <= 0) { toast('Completa los datos de la orden.'); return; }
+
+  const subtotal = cant * costo;
+  const iva = subtotal * 0.16;
+  const total = subtotal + iva;
+
+  const oc = {
+    id: 'OC-' + String(DB.ordenesCompra.length + 1).padStart(3, '0'),
+    fechaEmision: document.getElementById('adm-oc-fecha-emision').value || fechaHoy(),
+    fechaEntrega: document.getElementById('adm-oc-fecha-entrega').value || fechaHoy(),
+    productoId: prod.id,
+    producto: prod.nombre,
+    proveedor: prov.nombre,
+    cantidad: cant,
+    costoUnitario: costo,
+    moneda: document.getElementById('adm-oc-moneda').value,
+    condiciones: document.getElementById('adm-oc-condiciones').value,
+    observaciones: document.getElementById('adm-oc-obs').value.trim(),
+    subtotal, iva, total,
+    estado: 'Emitida'
+  };
+  DB.ordenesCompra.push(oc);
+  document.getElementById('adm-oc-obs').value = '';
+  toast(`Orden ${oc.id} elaborada por $${total.toLocaleString()}.`);
+  refrescarTodo();
+}
+
+// ===================== ADMIN: FACTURACIÓN =====================
+function elaborarFacturaAdmin() {
+  const pedidoId = document.getElementById('adm-fact-pedido').value;
+  if (!pedidoId) { toast('No hay pedidos disponibles.'); return; }
+  const pedido = DB.pedidos.find(p => p.id === pedidoId);
+  if (!pedido) return;
+  if (pedido.facturado) { toast('Ese pedido ya fue facturado.'); return; }
+
+  const factura = {
+    id: 'FAC-' + String(DB.facturas.length + 1).padStart(3, '0'),
+    fecha: fechaHoy(),
+    pedidoId: pedido.id,
+    rfc: document.getElementById('adm-fact-rfc').value.trim() || pedido.rfc,
+    razon: document.getElementById('adm-fact-razon').value.trim(),
+    regimen: document.getElementById('adm-fact-regimen').value,
+    cp: document.getElementById('adm-fact-cp').value.trim(),
+    uso: document.getElementById('adm-fact-uso').value,
+    metodoPago: document.getElementById('adm-fact-metodo').value,
+    formaPago: document.getElementById('adm-fact-forma').value,
+    correo: document.getElementById('adm-fact-correo').value.trim(),
+    subtotal: pedido.subtotal,
+    iva: pedido.iva,
+    total: pedido.total,
+    estado: 'Timbrada'
+  };
+  pedido.facturado = true;
+  DB.facturas.push(factura);
+  toast(`Factura ${factura.id} elaborada por Admin.`);
+  refrescarTodo();
+}
+
+function consultarFacturaAdmin() {
+  const q = (document.getElementById('adm-buscar-criterio').value || '').trim().toLowerCase();
+  const estado = document.getElementById('adm-buscar-estado').value;
+  const cont = document.getElementById('adm-buscar-resultado');
+  const encontradas = DB.facturas.filter(f => {
+    const matchQ = f.rfc.toLowerCase().includes(q) || f.pedidoId.toLowerCase().includes(q) || f.id.toLowerCase().includes(q) || f.razon.toLowerCase().includes(q);
+    const matchEstado = !estado || f.estado === estado;
+    return matchQ && matchEstado;
+  });
+  if (!encontradas.length) {
+    cont.innerHTML = '<span class="pill pill-warn">Sin resultados</span>';
+    return;
+  }
+  cont.innerHTML = encontradas.map(f => `
+    <div style="margin-bottom:10px;padding-bottom:8px;border-bottom:1px solid var(--border);">
+      <strong style="color:#f87171;">${f.id}</strong> · Pedido ${f.pedidoId} · RFC ${f.rfc} · ${f.razon}
+      <div style="font-size:0.8rem;color:var(--muted);">Subtotal $${f.subtotal.toLocaleString()} · IVA $${f.iva.toLocaleString()} · <strong style="color:#f87171;">Total $${f.total.toLocaleString()}</strong> · ${f.estado}</div>
+    </div>
+  `).join('');
+}
+
+// ===================== REFRESCAR SELECTS Y TABLAS =====================
+function refrescarTodo() {
+  // Fechas por defecto
+  const fechaEntregaCliente = document.getElementById('cli-fecha-entrega');
+  if (fechaEntregaCliente && !fechaEntregaCliente.value) {
+    const d = new Date(); d.setDate(d.getDate() + 3);
+    fechaEntregaCliente.value = d.toISOString().split('T')[0];
+  }
+  if (!document.getElementById('adm-oc-fecha-emision').value) {
+    document.getElementById('adm-oc-fecha-emision').value = fechaHoy();
+  }
+  if (!document.getElementById('adm-oc-fecha-entrega').value) {
+    const d = new Date(); d.setDate(d.getDate() + 5);
+    document.getElementById('adm-oc-fecha-entrega').value = d.toISOString().split('T')[0];
+  }
+
+  // Selects cliente
+  const pedidosPendientes = DB.pedidos.filter(p => !p.facturado);
+  document.getElementById('cli-pedido-facturar').innerHTML = pedidosPendientes.length
+    ? pedidosPendientes.map(p => `<option value="${p.id}">${p.id} — ${p.cliente} ($${p.total.toLocaleString()})</option>`).join('')
+    : `<option value="">(No hay pedidos pendientes)</option>`;
+
+  // Selects admin
+  document.getElementById('adm-oc-producto').innerHTML = DB.productos.map(p =>
+    `<option value="${p.id}">${p.nombre} (Stock: ${p.stock})</option>`
+  ).join('');
+  document.getElementById('adm-oc-proveedor').innerHTML = DB.proveedores.map(pr =>
+    `<option value="${pr.id}">${pr.nombre}</option>`
+  ).join('');
+  document.getElementById('adm-prod-proveedor').innerHTML = DB.proveedores.map(pr =>
+    `<option value="${pr.id}">${pr.nombre}</option>`
+  ).join('');
+  document.getElementById('adm-fact-pedido').innerHTML = DB.pedidos.length
+    ? DB.pedidos.map(p => `<option value="${p.id}">${p.id} — ${p.cliente} (${p.facturado ? 'Facturado' : 'Pendiente'})</option>`).join('')
+    : `<option value="">(Sin pedidos)</option>`;
+
+  // Tablas de almacenes
+  document.getElementById('tabla-pedidos').innerHTML = `
+    <thead>
+      <tr>
+        <th>ID</th><th>Fecha</th><th>Cliente</th><th>RFC</th><th>Teléfono</th>
+        <th>Método pago</th><th>Entrega</th><th>Subtotal</th><th>IVA</th><th>Total</th><th>Estado</th>
+      </tr>
+    </thead>
+    <tbody>${DB.pedidos.length ? DB.pedidos.map(p => `
+      <tr>
+        <td><strong>${p.id}</strong></td>
+        <td>${p.fecha}</td>
+        <td>${p.cliente}</td>
+        <td>${p.rfc}</td>
+        <td>${p.telefono || '—'}</td>
+        <td>${p.metodoPago}</td>
+        <td>${p.fechaEntrega}</td>
+        <td>$${p.subtotal.toLocaleString()}</td>
+        <td>$${p.iva.toLocaleString()}</td>
+        <td>$${p.total.toLocaleString()}</td>
+        <td><span class="pill ${p.facturado ? 'pill-ok' : 'pill-warn'}">${p.facturado ? 'Facturado' : 'Pendiente'}</span></td>
+      </tr>`).join('') : `<tr><td colspan="11" style="color:var(--muted);">Sin pedidos registrados.</td></tr>`}
+    </tbody>`;
+
+  document.getElementById('tabla-facturas').innerHTML = `
+    <thead>
+      <tr>
+        <th>ID Factura</th><th>Fecha</th><th>Pedido</th><th>RFC</th><th>Razón Social</th>
+        <th>Régimen</th><th>Uso CFDI</th><th>Forma pago</th><th>Subtotal</th><th>IVA</th><th>Total</th><th>Estado</th>
+      </tr>
+    </thead>
+    <tbody>${DB.facturas.length ? DB.facturas.map(f => `
+      <tr>
+        <td><strong>${f.id}</strong></td>
+        <td>${f.fecha}</td>
+        <td>${f.pedidoId}</td>
+        <td>${f.rfc}</td>
+        <td>${f.razon}</td>
+        <td>${f.regimen}</td>
+        <td>${f.uso}</td>
+        <td>${f.formaPago}</td>
+        <td>$${f.subtotal.toLocaleString()}</td>
+        <td>$${f.iva.toLocaleString()}</td>
+        <td>$${f.total.toLocaleString()}</td>
+        <td><span class="pill pill-ok">${f.estado}</span></td>
+      </tr>`).join('') : `<tr><td colspan="12" style="color:var(--muted);">Sin facturas emitidas.</td></tr>`}
+    </tbody>`;
+
+  document.getElementById('tabla-oc').innerHTML = `
+    <thead>
+      <tr>
+        <th>ID OC</th><th>Emisión</th><th>Entrega</th><th>Producto</th><th>Proveedor</th>
+        <th>Cant.</th><th>Costo Unit.</th><th>Moneda</th><th>Condiciones</th><th>Subtotal</th><th>IVA</th><th>Total</th><th>Estado</th>
+      </tr>
+    </thead>
+    <tbody>${DB.ordenesCompra.length ? DB.ordenesCompra.map(o => `
+      <tr>
+        <td><strong>${o.id}</strong></td>
+        <td>${o.fechaEmision}</td>
+        <td>${o.fechaEntrega}</td>
+        <td>${o.producto}</td>
+        <td>${o.proveedor}</td>
+        <td>${o.cantidad}</td>
+        <td>$${o.costoUnitario.toLocaleString()}</td>
+        <td>${o.moneda}</td>
+        <td>${o.condiciones}</td>
+        <td>$${o.subtotal.toLocaleString()}</td>
+        <td>$${o.iva.toLocaleString()}</td>
+        <td>$${o.total.toLocaleString()}</td>
+        <td><span class="pill pill-red">${o.estado}</span></td>
+      </tr>`).join('') : `<tr><td colspan="13" style="color:var(--muted);">Sin órdenes de compra.</td></tr>`}
+    </tbody>`;
+
+  renderCatalogo('cli');
+  renderCatalogo('admin');
+  actualizarCarritoUI();
+  calcularTotalOC();
+}
+
+// Inicialización
+async function iniciarAplicacion() {
+  aplicarTema(localStorage.getItem('capri-theme') || 'dark');
+  try {
+    await cargarDatosMariaDB();
+  } catch (error) {
+    console.info('Capri continúa con el catálogo de demostración:', error.message);
+    toast('MariaDB no está conectada; se muestran datos de demostración.');
+  }
+  if (document.getElementById('vista-cliente')) {
+    refrescarTodo();
+  } else {
+    actualizarCarritoUI();
+  }
+}
+
+iniciarAplicacion();
