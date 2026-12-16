@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Catálogo de productos | Capri</title>
+<link rel="stylesheet" href="../css/styles.css">
+</head>
+<body>
+<header class="catalog-page-header">
+  <a class="brand" href="../index.html#inicio" aria-label="Capri, ir al inicio"><div class="brand-badge">C</div><span>Capri<small> Refacciones y Servicio</small></span></a>
+  <nav class="main-nav" aria-label="Navegación principal">
+    <a href="../index.html#inicio">Inicio</a>
+    <a href="#catalogo-grid-cli" aria-current="page">Catálogo</a>
+    <a href="#contacto">Contacto</a>
+  </nav>
+  <div class="header-right">
+    <button id="theme-toggle" class="theme-toggle" type="button" onclick="toggleTheme()" aria-label="Activar modo claro" title="Cambiar modo de color">☾</button>
+    <button class="cart-btn" type="button" onclick="abrirCarrito()">🛒 Carrito <span id="cart-count" class="cart-count">0</span></button>
+    <button class="btn-header" type="button" onclick="navegarInicioSesion()">Inicio de sesión</button>
+  </div>
+</header>
+
+<nav class="mobile-bottom-nav" aria-label="Navegación rápida">
+  <button type="button" onclick="navegarInicio()"><span aria-hidden="true">⌂</span><small>Inicio</small></button>
+  <button type="button" class="mobile-nav-current" onclick="navegarCatalogo()"><span aria-hidden="true">▦</span><small>Catálogo</small></button>
+  <button class="mobile-cart" type="button" onclick="abrirCarrito()"><span aria-hidden="true">🛒</span><small>Carrito</small><b id="mobile-cart-count">0</b></button>
+  <button type="button" onclick="navegarContacto()"><span aria-hidden="true">✉</span><small>Contacto</small></button>
+  <button type="button" onclick="navegarInicioSesion()"><span aria-hidden="true">♙</span><small>Iniciar sesión</small></button>
+</nav>
+<button id="mobile-theme-toggle" class="mobile-theme-toggle" type="button" onclick="toggleTheme()" aria-label="Activar modo claro" title="Cambiar modo de color">☾</button>
+
+<div id="carrito-overlay" class="cart-overlay hidden" onclick="cerrarCarritoSiFondo(event)">
+  <aside class="cart-drawer" role="dialog" aria-modal="true" aria-labelledby="cart-drawer-title">
+    <div class="cart-drawer-header"><div><span class="cart-drawer-kicker">TU COMPRA</span><h2 id="cart-drawer-title">Carrito</h2></div><button class="cart-drawer-close" type="button" aria-label="Cerrar carrito" onclick="cerrarCarrito()">&times;</button></div>
+    <div id="carrito-preview-lista" class="cart-drawer-content"></div>
+    <div class="cart-drawer-actions"><a class="btn btn-primary" href="carrito.html">Continuar y pagar</a><button class="btn btn-outline" type="button" onclick="cerrarCarrito()">Seguir comprando</button></div>
+  </aside>
+</div>
+
+<main id="vista-cliente" class="app-container catalog-page-main">
+  <section id="win-cli-catalogo" class="win-cliente">
+    <div class="catalog-intro">
+      <span class="hero-eyebrow">CAPRI · REFACCIONES Y SERVICIO</span>
+      <h1>Catálogo de productos</h1>
+      <p>Busca por nombre, marca o características; filtra por categoría para encontrar lo que necesitas.</p>
+    </div>
+    <div class="section-header catalog-section-heading">
+      <h2>Explora nuestras piezas y refacciones</h2>
+      <span id="catalogo-resultados" class="process-pill">Todos los productos</span>
+    </div>
+    <div class="catalog-toolbar catalog-page-toolbar" role="search">
+      <label class="catalog-search-field" for="filtro-busqueda"><span aria-hidden="true">⌕</span><input type="search" id="filtro-busqueda" placeholder="Buscar producto, marca o modelo…" autocomplete="off" oninput="renderCatalogo('cli')"></label>
+      <label class="catalog-filter-field" for="filtro-categoria"><span>Categoría</span><select id="filtro-categoria" onchange="renderCatalogo('cli')">
+        <option value="">Todas las categorías</option>
+        <option value="Bombas">Bombas</option>
+        <option value="Filtros">Filtros</option>
+        <option value="Tubería">Tubería</option>
+        <option value="Refacciones">Refacciones</option>
+      </select></label>
+      <label class="catalog-filter-field" for="filtro-orden"><span>Ordenar</span><select id="filtro-orden" onchange="renderCatalogo('cli')">
+        <option value="relevancia">Relevancia</option>
+        <option value="nombre">Nombre A–Z</option>
+        <option value="precio-asc">Precio menor</option>
+        <option value="precio-desc">Precio mayor</option>
+      </select></label>
+    </div>
+    <div id="catalogo-grid-cli" class="product-grid"></div>
+  </section>
+</main>
+
+<footer class="site-footer" id="contacto"><p>© Capri. Creado por Capri.</p></footer>
+<script src="../js/app.js"></script>
+</body>
+</html>

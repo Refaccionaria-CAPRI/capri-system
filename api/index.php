@@ -64,6 +64,10 @@ try {
     $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 
     if ($method === 'GET' && $route === 'productos') {
+        $images = [];
+        foreach ($pdo->query('SELECT ID_PRODUCTO, RUTA_IMAGEN FROM PRODUCTO_IMAGEN ORDER BY POSICION, ID_IMAGEN')->fetchAll() as $imageRow) {
+            $images[(string)$imageRow['ID_PRODUCTO']][] = $imageRow['RUTA_IMAGEN'];
+        }
         $products = $pdo->query(
             "SELECT p.ID_PRODUCTO, p.NOMBRE_PRODUCTO, COALESCE(c.NOMBRE_CATEGORIA, 'Sin categoría') AS CATEGORIA,
                     p.MARCA, p.MODELO, p.DESCRIPCION_PRODUCTO, p.COSTO, p.PRECIO_VENTA, p.STOCK, p.STOCK_MINIMO,
@@ -77,9 +81,61 @@ try {
             'marca' => $p['MARCA'], 'modelo' => $p['MODELO'], 'caracteristicas' => $p['DESCRIPCION_PRODUCTO'] ?? '',
             'costo' => (float)$p['COSTO'], 'precio' => (float)$p['PRECIO_VENTA'], 'stock' => (int)$p['STOCK'],
             'stockMin' => (int)$p['STOCK_MINIMO'], 'proveedorId' => $p['ID_PROVEEDOR'] === null ? '' : (string)$p['ID_PROVEEDOR'],
+            'imagenes' => $images[(string)$p['ID_PRODUCTO']] ?? [],
         ], $products);
         $mappedSuppliers = array_map(static fn(array $p): array => ['id' => (string)$p['ID_PROVEEDOR'], 'nombre' => $p['NOMBRE_PROVEEDOR']], $suppliers);
         responder(200, ['productos' => $mappedProducts, 'proveedores' => $mappedSuppliers]);
+    }
+
+    if ($method === 'POST' && $route === 'productos') {
+        usuarioAdminRequerido();
+        $id = trim((string)($_POST['id'] ?? ''));
+        $name = trim((string)($_POST['nombre'] ?? ''));
+        $category = trim((string)($_POST['categoria'] ?? ''));
+        $images = $_FILES['imagenes'] ?? null;
+        $fileCount = is_array($images['name'] ?? null) ? count($images['name']) : 0;
+        if (!preg_match('/^[A-Za-z0-9_-]{1,20}$/', $id) || $name === '' || strlen($name) > 80 || $category === '' || $fileCount > 8) {
+            responder(422, ['error' => 'Revisa el SKU, el nombre, la categoría y el máximo de 8 fotos.']);
+        }
+        $categoryQuery = $pdo->prepare('SELECT ID_CATEGORIA FROM CATEGORIA WHERE NOMBRE_CATEGORIA = ? LIMIT 1');
+        $categoryQuery->execute([$category]);
+        $categoryId = $categoryQuery->fetchColumn();
+        if (!$categoryId) responder(422, ['error' => 'La categoría seleccionada no existe en la base de datos.']);
+        $uploaded = [];
+        try {
+            $pdo->beginTransaction();
+            $create = $pdo->prepare('INSERT INTO PRODUCTO (ID_PRODUCTO, ID_CATEGORIA, ID_USUARIO_ALTA, NOMBRE_PRODUCTO, DESCRIPCION_PRODUCTO, MARCA, MODELO, COSTO, PRECIO_VENTA, STOCK, STOCK_MINIMO) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+            $create->execute([$id, $categoryId, (int)$_SESSION['user_id'], $name, trim((string)($_POST['caracteristicas'] ?? '')), trim((string)($_POST['marca'] ?? '')) ?: null, trim((string)($_POST['modelo'] ?? '')) ?: null, max(0, (float)($_POST['costo'] ?? 0)), max(0, (float)($_POST['precio'] ?? 0)), max(0, (int)($_POST['stock'] ?? 0)), max(0, (int)($_POST['stockMin'] ?? 0))]);
+            $providerId = (int)($_POST['proveedorId'] ?? 0);
+            if ($providerId > 0) {
+                $linkProvider = $pdo->prepare('INSERT INTO PRODUCTO_PROVEEDOR (ID_PRODUCTO, ID_PROVEEDOR, COSTO_ACORDADO) VALUES (?, ?, ?)');
+                $linkProvider->execute([$id, $providerId, (float)($_POST['costo'] ?? 0)]);
+            }
+            if ($fileCount) {
+                $uploadRoot = dirname(__DIR__) . '/uploads/productos/' . rawurlencode($id);
+                if (!is_dir($uploadRoot) && !mkdir($uploadRoot, 0755, true) && !is_dir($uploadRoot)) throw new RuntimeException('No se pudo crear la carpeta para las fotos.');
+                $mimeExtensions = ['image/jpeg'=>'jpg', 'image/png'=>'png', 'image/webp'=>'webp'];
+                $insertImage = $pdo->prepare('INSERT INTO PRODUCTO_IMAGEN (ID_PRODUCTO, RUTA_IMAGEN, POSICION) VALUES (?, ?, ?)');
+                for ($i = 0; $i < $fileCount; $i++) {
+                    if (($images['error'][$i] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK || (int)$images['size'][$i] > 5 * 1024 * 1024) throw new DomainException('Cada foto debe pesar máximo 5 MB.');
+                    $mime = (new finfo(FILEINFO_MIME_TYPE))->file($images['tmp_name'][$i]);
+                    if (!isset($mimeExtensions[$mime]) || @getimagesize($images['tmp_name'][$i]) === false) throw new DomainException('Solo se aceptan fotos JPG, PNG o WebP válidas.');
+                    $filename = bin2hex(random_bytes(16)) . '.' . $mimeExtensions[$mime];
+                    if (!move_uploaded_file($images['tmp_name'][$i], $uploadRoot . '/' . $filename)) throw new RuntimeException('No se pudo guardar una de las fotos.');
+                    $relativePath = 'uploads/productos/' . rawurlencode($id) . '/' . $filename;
+                    $uploaded[] = dirname(__DIR__) . '/' . $relativePath;
+                    $insertImage->execute([$id, $relativePath, $i]);
+                }
+            }
+            $pdo->commit();
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            foreach ($uploaded as $filePath) if (is_file($filePath)) @unlink($filePath);
+            if ($e instanceof DomainException) responder(422, ['error' => $e->getMessage()]);
+            if ($e instanceof PDOException && str_contains($e->getMessage(), '1062')) responder(409, ['error' => 'Ese SKU ya está registrado.']);
+            throw $e;
+        }
+        responder(201, ['producto' => ['id'=>$id, 'nombre'=>$name, 'categoria'=>$category, 'marca'=>(string)($_POST['marca'] ?? ''), 'modelo'=>(string)($_POST['modelo'] ?? ''), 'caracteristicas'=>(string)($_POST['caracteristicas'] ?? ''), 'costo'=>(float)($_POST['costo'] ?? 0), 'precio'=>(float)($_POST['precio'] ?? 0), 'stock'=>(int)($_POST['stock'] ?? 0), 'stockMin'=>(int)($_POST['stockMin'] ?? 0), 'proveedorId'=>(string)($_POST['proveedorId'] ?? ''), 'imagenes'=>array_map(static fn($file) => 'uploads/productos/' . rawurlencode($id) . '/' . basename($file), $uploaded)]]);
     }
 
     if ($method === 'GET' && $route === 'pedidos') {

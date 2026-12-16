@@ -15,7 +15,7 @@
   </a>
   <nav class="main-nav" aria-label="Navegación principal">
     <a href="#inicio">Inicio</a>
-    <a href="#win-cli-catalogo">Catálogo</a>
+    <a href="pages/catalogo.html">Catálogo</a>
     <a href="#nosotros">Nosotros</a>
     <a href="#contacto">Contacto</a>
   </nav>
@@ -34,7 +34,7 @@
   <button type="button" onclick="navegarCatalogo()"><span aria-hidden="true">▦</span><small>Catálogo</small></button>
   <button class="mobile-cart" type="button" onclick="abrirCarrito()"><span aria-hidden="true">🛒</span><small>Carrito</small><b id="mobile-cart-count">0</b></button>
   <button type="button" onclick="navegarContacto()"><span aria-hidden="true">✉</span><small>Contacto</small></button>
-  <button type="button" onclick="mostrarLogin()"><span aria-hidden="true">♙</span><small>Iniciar sesión</small></button>
+  <button type="button" onclick="navegarInicioSesion()"><span aria-hidden="true">♙</span><small>Iniciar sesión</small></button>
 </nav>
 <button id="mobile-theme-toggle" class="mobile-theme-toggle" type="button" onclick="toggleTheme()" aria-label="Activar modo claro" title="Cambiar modo de color">☾</button>
 <div id="carrito-overlay" class="cart-overlay hidden" onclick="cerrarCarritoSiFondo(event)">
@@ -93,43 +93,32 @@
 
   <main>
     <!-- Catálogo cliente -->
-    <section id="win-cli-catalogo" class="win-cliente">
-    <!-- Carrusel principal / espacio reservado para banners -->
-    <section id="inicio" class="hero-carousel" aria-label="Banners principales de Capri">
-  <div class="hero-track">
-    <article class="hero-slide hero-slide-one">
-      <img class="hero-background" src="assets/capri-hero.png" alt="" aria-hidden="true">
-      <div class="hero-slide-content"><span class="hero-eyebrow">CAPRI · REFACCIONES Y SERVICIO</span><h1>Todo lo que necesitas, en un solo lugar.</h1><p>Refacciones, asesoría y servicio confiable para mantener tu operación en marcha.</p><a class="hero-cta" href="#catalogo-grid-cli">Explorar catálogo <span aria-hidden="true">→</span></a></div>
-      <span class="hero-slide-index">01 <i>/ 03</i></span>
-    </article>
-    <article class="hero-slide hero-slide-two">
-      <img class="hero-background" src="assets/capri-hero.png" alt="" aria-hidden="true">
-      <div class="hero-slide-content"><span class="hero-eyebrow">SOLUCIONES QUE RESPONDEN</span><h2>Las piezas correctas para cada proyecto.</h2><p>Encuentra componentes y refacciones seleccionados para un desempeño confiable.</p><a class="hero-cta" href="#catalogo-grid-cli">Ver productos <span aria-hidden="true">→</span></a></div>
-      <span class="hero-slide-index">02 <i>/ 03</i></span>
-    </article>
-    <article class="hero-slide hero-slide-three">
-      <img class="hero-background" src="assets/capri-hero.png" alt="" aria-hidden="true">
-      <div class="hero-slide-content"><span class="hero-eyebrow">CAPRI · CALIDAD Y SERVICIO</span><h2>Tu operación merece respaldo.</h2><p>Atención cercana y productos para resolver lo que tu negocio necesita.</p><a class="hero-cta" href="#contacto">Conócenos <span aria-hidden="true">→</span></a></div>
-      <span class="hero-slide-index">03 <i>/ 03</i></span>
-    </article>
-  </div>
-  <div class="hero-dots" aria-hidden="true"><span class="active"></span><span></span><span></span></div>
-</section>
-      <div class="section-header">
-        <h2>Catálogo de Piezas y Refacciones</h2>
-        <span class="process-pill">Selección de productos</span>
-      </div>
-      <div class="catalog-toolbar">
-        <input type="text" id="filtro-busqueda" placeholder="🔍 Buscar por nombre o características..." oninput="renderCatalogo('cli')">
-        <select id="filtro-categoria" onchange="renderCatalogo('cli')">
-          <option value="">Todas las categorías</option>
-          <option value="Bombas">Bombas</option>
-          <option value="Filtros">Filtros</option>
-          <option value="Tubería">Tubería</option>
-          <option value="Refacciones">Refacciones</option>
-        </select>
-      </div>
-      <div id="catalogo-grid-cli" class="product-grid"></div>
+    <section id="win-cli-inicio" class="win-cliente">
+      <section id="inicio" class="hero-carousel" aria-label="Banners principales de Capri">
+        <div class="hero-track">
+          <article class="hero-slide hero-slide-one">
+            <img class="hero-background" src="assets/capri-hero.png" alt="" aria-hidden="true">
+            <div class="hero-slide-content"><span class="hero-eyebrow">CAPRI · REFACCIONES Y SERVICIO</span><h1>Todo lo que necesitas, en un solo lugar.</h1><p>Refacciones, asesoría y servicio confiable para mantener tu operación en marcha.</p><a class="hero-cta" href="pages/catalogo.html">Explorar catálogo <span aria-hidden="true">→</span></a></div>
+            <span class="hero-slide-index">01 <i>/ 03</i></span>
+          </article>
+          <article class="hero-slide hero-slide-two">
+            <img class="hero-background" src="assets/capri-hero.png" alt="" aria-hidden="true">
+            <div class="hero-slide-content"><span class="hero-eyebrow">SOLUCIONES QUE RESPONDEN</span><h2>Las piezas correctas para cada proyecto.</h2><p>Encuentra componentes y refacciones seleccionados para un desempeño confiable.</p><a class="hero-cta" href="pages/catalogo.html">Ver productos <span aria-hidden="true">→</span></a></div>
+            <span class="hero-slide-index">02 <i>/ 03</i></span>
+          </article>
+          <article class="hero-slide hero-slide-three">
+            <img class="hero-background" src="assets/capri-hero.png" alt="" aria-hidden="true">
+            <div class="hero-slide-content"><span class="hero-eyebrow">CAPRI · CALIDAD Y SERVICIO</span><h2>Tu operación merece respaldo.</h2><p>Atención cercana y productos para resolver lo que tu negocio necesita.</p><a class="hero-cta" href="#contacto">Conócenos <span aria-hidden="true">→</span></a></div>
+            <span class="hero-slide-index">03 <i>/ 03</i></span>
+          </article>
+        </div>
+        <div class="hero-dots" aria-hidden="true"><span class="active"></span><span></span><span></span></div>
+      </section>
+      <section class="home-bento-grid" aria-label="Explora Capri">
+        <article class="home-bento-card home-bento-card-featured"><span class="home-bento-label">CAPRI · REFACCIONES Y SERVICIO</span><h2>Encuentra la pieza que buscas.</h2><p>Explora el catálogo completo con búsqueda y filtros por categoría.</p><a class="hero-cta" href="pages/catalogo.html">Ir al catálogo <span aria-hidden="true">→</span></a></article>
+        <article class="home-bento-card"><span class="home-bento-number">01</span><h3>Selección confiable</h3><p>Productos para mantenimiento, reparación y operación.</p></article>
+        <article class="home-bento-card"><span class="home-bento-number">02</span><h3>Compra sencilla</h3><p>Agrega productos al carrito y continúa con tu pedido.</p><button class="btn btn-outline" type="button" onclick="abrirCarrito()">Ver mi carrito</button></article>
+      </section>
     </section>
 
     <!-- Elaborar factura cliente -->
@@ -290,6 +279,12 @@
         <div class="form-group">
           <label>Características técnicas</label>
           <textarea id="adm-prod-carac" rows="2" placeholder="Latón, 150 PSI, rosca 3/4..."></textarea>
+        </div>
+        <div class="form-group product-image-upload">
+          <label for="adm-prod-images">Fotos del producto</label>
+          <input type="file" id="adm-prod-images" accept="image/jpeg,image/png,image/webp" multiple>
+          <small>Hasta 8 imágenes JPG, PNG o WebP (máximo 5 MB cada una).</small>
+          <div id="adm-prod-images-preview" class="upload-image-preview" aria-live="polite"></div>
         </div>
         <div class="grid-3">
           <div class="form-group">

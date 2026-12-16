@@ -24,6 +24,29 @@ let carrito = JSON.parse(localStorage.getItem('capri-carrito') || '[]');
 let adminAutenticado = false;
 let apiConectada = false;
 const API_URL = window.location.pathname.split('/').includes('pages') ? '../api/index.php' : 'api/index.php';
+const indiceImagenProducto = {};
+// Completar con el número internacional, solo dígitos, cuando esté disponible.
+const WHATSAPP_NUMBER = '';
+
+function escaparHTML(valor) {
+  return String(valor ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+function urlImagenProducto(ruta) {
+  if (/^(data:|https?:\/\/|\/)/i.test(String(ruta || ''))) return ruta;
+  return `${window.location.pathname.split('/').includes('pages') ? '../' : ''}${ruta}`;
+}
+
+function cambiarImagenProducto(id, indice) {
+  indiceImagenProducto[id] = indice;
+  renderCatalogo('cli');
+}
+
+function cotizarPorWhatsApp(id) {
+  const producto = DB.productos.find(p => p.id === id);
+  if (!WHATSAPP_NUMBER) { toast('El número de WhatsApp está pendiente de configurar.'); return; }
+  const texto = `Hola, quisiera cotizar: ${producto?.nombre || id} (${id}).`;
+  window.open(`https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(texto)}`, '_blank', 'noopener,noreferrer');
+}
 
 // ===================== UTILIDADES =====================
 function toast(msg) {
@@ -61,6 +84,10 @@ async function cargarDatosMariaDB() {
 
 // ===================== NAVEGACIÓN / LOGIN =====================
 function irCliente(winId) {
+  if (winId === 'cli-catalogo' && !document.getElementById('catalogo-grid-cli')) {
+    navegarCatalogo();
+    return;
+  }
   document.getElementById('pantalla-login').classList.add('hidden');
   document.getElementById('vista-admin').classList.add('hidden');
   document.getElementById('vista-cliente').classList.remove('hidden');
@@ -86,6 +113,10 @@ function toggleClientTools(forceOpen) {
 }
 
 function seleccionarHerramienta(winId) {
+  if (winId === 'cli-catalogo') {
+    navegarCatalogo();
+    return;
+  }
   irCliente(winId);
   document.getElementById('vista-cliente').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
@@ -162,13 +193,30 @@ function volverAlCliente() {
 }
 
 function navegarInicio() {
-  irCliente('cli-catalogo');
-  document.getElementById('inicio').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  const inicio = document.getElementById('inicio');
+  if (inicio && document.getElementById('win-cli-inicio')) {
+    irCliente('cli-inicio');
+    document.getElementById('inicio').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    return;
+  }
+  window.location.href = window.location.pathname.split('/').includes('pages') ? '../index.html#inicio' : 'index.html#inicio';
 }
 
 function navegarCatalogo() {
-  irCliente('cli-catalogo');
-  document.getElementById('win-cli-catalogo').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  const grid = document.getElementById('catalogo-grid-cli');
+  if (grid) {
+    grid.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    return;
+  }
+  window.location.href = window.location.pathname.split('/').includes('pages') ? 'catalogo.html' : 'pages/catalogo.html';
+}
+
+function navegarInicioSesion() {
+  if (document.getElementById('pantalla-login')) {
+    mostrarLogin();
+    return;
+  }
+  window.location.href = window.location.pathname.split('/').includes('pages') ? '../index.html?login=1' : 'index.html?login=1';
 }
 
 function navegarContacto() {
@@ -252,9 +300,12 @@ function irAdmin(winId) {
 // ===================== CATÁLOGO =====================
 function renderCatalogo(modo = 'cli') {
   const esCli = modo === 'cli';
-  const q = (document.getElementById(esCli ? 'filtro-busqueda' : 'filtro-busqueda-admin').value || '').toLowerCase();
-  const cat = document.getElementById(esCli ? 'filtro-categoria' : 'filtro-categoria-admin').value;
+  const campoBusqueda = document.getElementById(esCli ? 'filtro-busqueda' : 'filtro-busqueda-admin');
+  const campoCategoria = document.getElementById(esCli ? 'filtro-categoria' : 'filtro-categoria-admin');
   const grid = document.getElementById(esCli ? 'catalogo-grid-cli' : 'catalogo-grid-admin');
+  if (!grid) return;
+  const q = (campoBusqueda?.value || '').toLowerCase();
+  const cat = campoCategoria?.value || '';
 
   const filtrados = DB.productos.filter(p => {
     const texto = `${p.nombre} ${p.caracteristicas} ${p.marca || ''} ${p.modelo || ''}`.toLowerCase();
@@ -262,29 +313,41 @@ function renderCatalogo(modo = 'cli') {
     const matchCat = !cat || p.categoria === cat;
     return matchQ && matchCat;
   });
+  const orden = document.getElementById('filtro-orden')?.value || 'relevancia';
+  if (orden === 'nombre') filtrados.sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
+  if (orden === 'precio-asc') filtrados.sort((a, b) => a.precio - b.precio);
+  if (orden === 'precio-desc') filtrados.sort((a, b) => b.precio - a.precio);
+  const contadorResultados = document.getElementById('catalogo-resultados');
+  if (contadorResultados) contadorResultados.textContent = `${filtrados.length} ${filtrados.length === 1 ? 'producto' : 'productos'}`;
 
   if (!filtrados.length) {
     grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;padding:30px;color:var(--muted);">No se encontraron productos.</div>`;
   } else {
-    grid.innerHTML = filtrados.map(p => `
-      <div class="product-card">
-        <div>
-          <div class="product-cat">${p.categoria} · ${p.id}</div>
-          <h3>${p.nombre}</h3>
-          <div class="product-desc">${p.caracteristicas}</div>
-          <div style="font-size:0.75rem;color:var(--muted);margin-bottom:6px;">Marca: ${p.marca || '—'} · Modelo: ${p.modelo || '—'}</div>
-          <div style="font-size:0.78rem;color:${p.stock > 0 ? '#4ade80' : '#f87171'};font-weight:600;">
-            ${p.stock > 0 ? `Stock: ${p.stock} ${p.stock <= p.stockMin ? '⚠️ (bajo)' : ''}` : 'Sin stock'}
-          </div>
+    grid.innerHTML = filtrados.map(p => {
+      const imagenes = Array.isArray(p.imagenes) ? p.imagenes : [];
+      const indice = imagenes.length ? ((indiceImagenProducto[p.id] || 0) % imagenes.length) : 0;
+      const imagen = imagenes[indice];
+      return `
+      <article class="product-card">
+        <div class="product-gallery ${imagen ? '' : 'product-gallery-empty'}">
+          ${imagen ? `<img src="${escaparHTML(urlImagenProducto(imagen))}" alt="${escaparHTML(p.nombre)}" loading="lazy">` : `<div class="product-image-placeholder"><span>CAPRI</span><small>${escaparHTML(p.categoria)}</small></div>`}
+          ${imagenes.length > 1 ? `<button class="gallery-arrow gallery-prev" aria-label="Foto anterior" onclick="cambiarImagenProducto('${escaparHTML(p.id)}',${(indice + imagenes.length - 1) % imagenes.length})">‹</button><button class="gallery-arrow gallery-next" aria-label="Foto siguiente" onclick="cambiarImagenProducto('${escaparHTML(p.id)}',${(indice + 1) % imagenes.length})">›</button><span class="gallery-count">${indice + 1} / ${imagenes.length}</span>` : ''}
+          <span class="product-cat">${escaparHTML(p.categoria)} · ${escaparHTML(p.id)}</span>
+        </div>
+        <div class="product-info">
+          <h3>${escaparHTML(p.nombre)}</h3>
+          <div class="product-desc">${escaparHTML(p.caracteristicas || 'Consulta disponibilidad y detalles.')}</div>
+          <div class="product-meta">${escaparHTML(p.marca || 'Marca Capri')} · ${escaparHTML(p.modelo || 'Modelo por confirmar')}</div>
+          <div class="product-stock ${p.stock > 0 ? 'in-stock' : 'out-stock'}">${p.stock > 0 ? `Disponible · ${p.stock} en existencia` : 'Sin stock'}</div>
         </div>
         <div class="product-footer">
-          <span class="price">$${p.precio.toLocaleString()}</span>
+          <span class="price">$${Number(p.precio || 0).toLocaleString('es-MX')}</span>
           ${esCli
-            ? `<button class="btn btn-primary btn-sm" ${p.stock <= 0 ? 'disabled' : ''} onclick="agregarAlCarrito('${p.id}')">+ Agregar</button>`
+            ? `<div class="product-actions"><button class="btn-whatsapp" onclick="cotizarPorWhatsApp('${escaparHTML(p.id)}')"><span aria-hidden="true">💬</span> Cotizar por WhatsApp</button><button class="btn btn-primary btn-sm" ${p.stock <= 0 ? 'disabled' : ''} onclick="agregarAlCarrito('${escaparHTML(p.id)}')">+ Agregar al carrito</button></div>`
             : `<span class="pill pill-red">Inventario</span>`}
         </div>
-      </div>
-    `).join('');
+      </article>`;
+    }).join('');
   }
 
   if (!esCli) renderTablaInventario();
@@ -525,7 +588,7 @@ function consultarFacturaCliente() {
 }
 
 // ===================== ADMIN: ALTA PRODUCTO =====================
-function altaProductoAdmin() {
+async function altaProductoAdmin() {
   const id = document.getElementById('adm-prod-id').value.trim() || ('P' + String(DB.productos.length + 1).padStart(3, '0'));
   const nombre = document.getElementById('adm-prod-nombre').value.trim();
   const cat = document.getElementById('adm-prod-cat').value;
@@ -537,20 +600,41 @@ function altaProductoAdmin() {
   const stock = parseInt(document.getElementById('adm-prod-stock').value, 10) || 0;
   const stockMin = parseInt(document.getElementById('adm-prod-stock-min').value, 10) || 0;
   const proveedorId = document.getElementById('adm-prod-proveedor').value;
+  const inputImagenes = document.getElementById('adm-prod-images');
+  const archivos = Array.from(inputImagenes?.files || []);
 
   if (!nombre) { toast('Ingresa el nombre del producto.'); return; }
   if (DB.productos.some(p => p.id === id)) { toast('Ese SKU ya existe.'); return; }
+  if (archivos.length > 8 || archivos.some(f => !['image/jpeg','image/png','image/webp'].includes(f.type) || f.size > 5 * 1024 * 1024)) {
+    toast('Selecciona hasta 8 imágenes JPG, PNG o WebP de máximo 5 MB cada una.'); return;
+  }
 
   const nuevo = {
     id, nombre, categoria: cat, marca, modelo, caracteristicas: carac,
     costo, precio, stock, stockMin, proveedorId
   };
-  DB.productos.push(nuevo);
+  try {
+    if (apiConectada) {
+      const form = new FormData();
+      Object.entries({id,nombre,categoria:cat,marca,modelo,caracteristicas:carac,costo,precio,stock,stockMin,proveedorId}).forEach(([k,v]) => form.append(k, v));
+      archivos.forEach(file => form.append('imagenes[]', file));
+      const response = await fetch(`${API_URL}?ruta=productos`, {method:'POST', credentials:'same-origin', body:form});
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'No se pudo guardar el producto.');
+      DB.productos.push(result.producto);
+    } else {
+      nuevo.imagenes = archivos.map(file => URL.createObjectURL(file));
+      DB.productos.push(nuevo);
+    }
+  } catch (error) { toast(error.message); return; }
   document.getElementById('adm-prod-id').value = '';
   document.getElementById('adm-prod-nombre').value = '';
   document.getElementById('adm-prod-marca').value = '';
   document.getElementById('adm-prod-modelo').value = '';
   document.getElementById('adm-prod-carac').value = '';
+  if (inputImagenes) inputImagenes.value = '';
+  const preview = document.getElementById('adm-prod-images-preview');
+  if (preview) preview.innerHTML = '';
   toast(`Producto ${nuevo.id} dado de alta.`);
   refrescarTodo();
 }
@@ -780,17 +864,27 @@ function refrescarTodo() {
 // Inicialización
 async function iniciarAplicacion() {
   aplicarTema(localStorage.getItem('capri-theme') || 'dark');
+  document.getElementById('adm-prod-images')?.addEventListener('change', event => {
+    const files = Array.from(event.target.files || []);
+    const preview = document.getElementById('adm-prod-images-preview');
+    if (!preview) return;
+    preview.innerHTML = files.slice(0, 8).map(file => `<img src="${URL.createObjectURL(file)}" alt="Vista previa: ${escaparHTML(file.name)}">`).join('');
+  });
   try {
     await cargarDatosMariaDB();
   } catch (error) {
     console.info('Capri continúa con el catálogo de demostración:', error.message);
     toast('MariaDB no está conectada; se muestran datos de demostración.');
   }
-  if (document.getElementById('vista-cliente')) {
+  if (document.getElementById('vista-cliente') && document.getElementById('adm-oc-fecha-emision')) {
     refrescarTodo();
+  } else if (document.getElementById('catalogo-grid-cli')) {
+    renderCatalogo('cli');
+    actualizarCarritoUI();
   } else {
     actualizarCarritoUI();
   }
+  if (new URLSearchParams(window.location.search).get('login') === '1' && document.getElementById('pantalla-login')) mostrarLogin();
 }
 
 iniciarAplicacion();

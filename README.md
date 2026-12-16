@@ -2,6 +2,12 @@
 
 El proyecto usa HTML/CSS/JavaScript, una API PHP y MariaDB. La contraseña de la base y los datos locales del administrador se configuran en `api/config.local.php`; ese archivo está excluido de Git.
 
+## Páginas
+
+- `index.html`: portada Capri, herramientas y procesos de facturación.
+- `pages/catalogo.html`: catálogo completo con búsqueda, filtros por categoría y ordenamiento.
+- `pages/carrito.html`: detalle de productos y formulario para registrar pedidos.
+
 ## Preparar MariaDB
 
 1. Abre una consola de MariaDB con una cuenta administradora y ejecuta una vez `db/schema.mariadb.sql`. El script crea la base `capri`, las tablas, relaciones, vistas y datos iniciales para el catálogo.
@@ -28,5 +34,7 @@ Abre `http://127.0.0.1:8000`. No abras `index.html` directamente ni uses Live Se
 La primera solicitud a la API crea el usuario administrador configurado, guardando un hash de su contraseña. El catálogo se carga desde MariaDB; el registro de clientes guarda el hash de contraseña y los pedidos se guardan junto con sus detalles y descuentan existencias dentro de una transacción. Si la API no está configurada o no responde, la página conserva el catálogo de demostración en memoria.
 
 ## Alcance de la conexión actual
+
+El alta de productos guarda también hasta 8 fotografías JPG, PNG o WebP (máximo 5 MB cada una). Las imágenes se almacenan en `uploads/productos/` y sus rutas en `PRODUCTO_IMAGEN`. El usuario de PHP debe tener permiso de escritura en esa carpeta. Si la base ya estaba creada, ejecuta `db/migrations/001_producto_imagen.sql` antes de usar las imágenes. El botón verde de WhatsApp se activa al completar `WHATSAPP_NUMBER` en `js/app.js` con el teléfono internacional, sin `+`.
 
 El catálogo, el alta de clientes, el inicio/cierre de sesión de administrador y el registro de pedidos están conectados. La administración de productos/proveedores, facturación y órdenes de compra todavía usa los datos en memoria de la interfaz; sus tablas ya están en el esquema para conectarlas en una siguiente etapa. El carrito se mantiene en el almacenamiento local del navegador hasta que se registra el pedido.
