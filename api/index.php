@@ -31,7 +31,9 @@ if (!is_file($configPath)) {
 $config = require $configPath;
 
 session_name('capri_session');
+ini_set('session.gc_maxlifetime', (string)(365 * 24 * 60 * 60));
 session_set_cookie_params([
+    'lifetime' => 365 * 24 * 60 * 60,
     'httponly' => true,
     'secure' => !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off',
     'samesite' => 'Lax',
@@ -163,9 +165,21 @@ try {
         responder(200, ['pedidos' => $orders]);
     }
 
+    if ($method === 'GET' && $route === 'session') {
+        if (empty($_SESSION['user_id'])) responder(200, ['authenticated' => false]);
+        $stmt = $pdo->prepare('SELECT U.NOMBRE_USUARIO, U.ROL, C.NOMBRE_CLIENTE FROM USUARIOS U LEFT JOIN CLIENTES C ON C.ID_CLIENTE = U.ID_CLIENTE WHERE U.ID_USUARIO = ? AND U.ESTADO = 1 LIMIT 1');
+        $stmt->execute([(int)$_SESSION['user_id']]);
+        $user = $stmt->fetch();
+        if (!$user) {
+            $_SESSION = [];
+            responder(200, ['authenticated' => false]);
+        }
+        responder(200, ['authenticated' => true, 'usuario' => $user['NOMBRE_CLIENTE'] ?: $user['NOMBRE_USUARIO'], 'email' => $user['ROL'] === 'CLIENTE' ? $user['NOMBRE_USUARIO'] : '', 'rol' => $user['ROL']]);
+    }
+
     if ($method === 'POST' && $route === 'login') {
         $input = obtenerJson();
-        $stmt = $pdo->prepare("SELECT ID_USUARIO, NOMBRE_USUARIO, PASSWORD_HASH FROM USUARIOS WHERE NOMBRE_USUARIO = ? AND ROL = 'ADMIN' AND ESTADO = 1 LIMIT 1");
+        $stmt = $pdo->prepare("SELECT U.ID_USUARIO, U.NOMBRE_USUARIO, U.PASSWORD_HASH, U.ROL, C.NOMBRE_CLIENTE FROM USUARIOS U LEFT JOIN CLIENTES C ON C.ID_CLIENTE = U.ID_CLIENTE WHERE U.NOMBRE_USUARIO = ? AND U.ESTADO = 1 LIMIT 1");
         $stmt->execute([trim((string)($input['usuario'] ?? ''))]);
         $user = $stmt->fetch();
         if (!$user || !password_verify((string)($input['password'] ?? ''), $user['PASSWORD_HASH'])) {
@@ -173,9 +187,9 @@ try {
         }
         session_regenerate_id(true);
         $_SESSION['user_id'] = (int)$user['ID_USUARIO'];
-        $_SESSION['role'] = 'ADMIN';
+        $_SESSION['role'] = $user['ROL'];
         $_SESSION['username'] = $user['NOMBRE_USUARIO'];
-        responder(200, ['usuario' => $user['NOMBRE_USUARIO'], 'rol' => 'ADMIN']);
+        responder(200, ['usuario' => $user['NOMBRE_CLIENTE'] ?: $user['NOMBRE_USUARIO'], 'email' => $user['ROL'] === 'CLIENTE' ? $user['NOMBRE_USUARIO'] : '', 'rol' => $user['ROL']]);
     }
 
     if ($method === 'POST' && $route === 'logout') {
@@ -199,6 +213,7 @@ try {
             $clientId = (int)$pdo->lastInsertId();
             $createUser = $pdo->prepare("INSERT INTO USUARIOS (ID_CLIENTE, NOMBRE_USUARIO, PASSWORD_HASH, ROL) VALUES (?, ?, ?, 'CLIENTE')");
             $createUser->execute([$clientId, $email, password_hash($password, PASSWORD_DEFAULT)]);
+            $userId = (int)$pdo->lastInsertId();
             $pdo->commit();
         } catch (Throwable $e) {
             $pdo->rollBack();
@@ -207,6 +222,10 @@ try {
             }
             throw $e;
         }
+        session_regenerate_id(true);
+        $_SESSION['user_id'] = $userId;
+        $_SESSION['role'] = 'CLIENTE';
+        $_SESSION['username'] = $email;
         responder(201, ['id' => $clientId, 'nombre' => $name, 'email' => $email]);
     }
 

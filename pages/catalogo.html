@@ -7,17 +7,22 @@
 <link rel="stylesheet" href="../css/styles.css">
 </head>
 <body>
-<header class="catalog-page-header">
-  <a class="brand" href="../index.html#inicio" aria-label="Capri, ir al inicio"><div class="brand-badge">C</div><span>Capri<small> Refacciones y Servicio</small></span></a>
+<header>
+  <a class="brand" href="../index.html#inicio" aria-label="Capri, ir al inicio">
+    <div class="brand-badge">C</div>
+    <span>Capri <small style="font-weight:500;font-size:0.72rem;color:var(--muted);display:block;">Gestión de Pedidos y Ventas</small></span>
+  </a>
   <nav class="main-nav" aria-label="Navegación principal">
     <a href="../index.html#inicio">Inicio</a>
-    <a href="#catalogo-grid-cli" aria-current="page">Catálogo</a>
-    <a href="#contacto">Contacto</a>
+    <a href="catalogo.html" aria-current="page">Catálogo</a>
+    <a href="nosotros.html">Nosotros</a>
+    <a href="contacto.html">Contacto</a>
   </nav>
   <div class="header-right">
     <button id="theme-toggle" class="theme-toggle" type="button" onclick="toggleTheme()" aria-label="Activar modo claro" title="Cambiar modo de color">☾</button>
-    <button class="cart-btn" type="button" onclick="abrirCarrito()">🛒 Carrito <span id="cart-count" class="cart-count">0</span></button>
-    <button class="btn-header" type="button" onclick="navegarInicioSesion()">Inicio de sesión</button>
+    <a class="cart-btn" href="carrito.html">🛒 Carrito <span id="cart-count" class="cart-count">0</span></a>
+    <button id="btn-acceso-admin" class="btn-header" type="button" onclick="navegarInicioSesion()">Inicio de sesión</button>
+    <button id="btn-cuenta" class="account-trigger hidden" type="button" onclick="navegarInicioSesion()"><span id="account-trigger-avatar" class="account-avatar account-avatar-small">C</span><span id="account-trigger-name">Mi cuenta</span><span aria-hidden="true">⌄</span></button>
   </div>
 </header>
 
@@ -26,7 +31,7 @@
   <button type="button" class="mobile-nav-current" onclick="navegarCatalogo()"><span aria-hidden="true">▦</span><small>Catálogo</small></button>
   <button class="mobile-cart" type="button" onclick="abrirCarrito()"><span aria-hidden="true">🛒</span><small>Carrito</small><b id="mobile-cart-count">0</b></button>
   <button type="button" onclick="navegarContacto()"><span aria-hidden="true">✉</span><small>Contacto</small></button>
-  <button type="button" onclick="navegarInicioSesion()"><span aria-hidden="true">♙</span><small>Iniciar sesión</small></button>
+  <button id="mobile-account-button" type="button" onclick="navegarInicioSesion()"><span aria-hidden="true">♙</span><small>Iniciar sesión</small></button>
 </nav>
 <button id="mobile-theme-toggle" class="mobile-theme-toggle" type="button" onclick="toggleTheme()" aria-label="Activar modo claro" title="Cambiar modo de color">☾</button>
 
@@ -69,7 +74,7 @@
   </section>
 </main>
 
-<footer class="site-footer" id="contacto"><p>© Capri. Creado por Capri.</p></footer>
+<footer class="site-footer"><p>© Capri. <a href="contacto.html">Contacto</a> · <a href="nosotros.html">Sobre nosotros</a></p></footer>
 <script src="../js/app.js"></script>
 </body>
 </html>

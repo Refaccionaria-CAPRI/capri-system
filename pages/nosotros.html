@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Sobre nosotros | Capri</title>
+<link rel="stylesheet" href="../css/styles.css">
+</head>
+<body class="info-page">
+<header>
+  <a class="brand" href="../index.html#inicio" aria-label="Capri, ir al inicio"><div class="brand-badge">C</div><span>Capri <small style="font-weight:500;font-size:0.72rem;color:var(--muted);display:block;">Refacciones y Servicio</small></span></a>
+  <nav class="main-nav" aria-label="Navegación principal"><a href="../index.html#inicio">Inicio</a><a href="catalogo.html">Catálogo</a><a href="nosotros.html" aria-current="page">Nosotros</a><a href="contacto.html">Contacto</a></nav>
+  <div class="header-right"><button id="theme-toggle" class="theme-toggle" type="button" onclick="toggleTheme()" aria-label="Cambiar tema">☾</button><a class="cart-btn" href="carrito.html">🛒 Carrito <span id="cart-count" class="cart-count">0</span></a><button id="btn-acceso-admin" class="btn-header" type="button" onclick="navegarInicioSesion()">Inicio de sesión</button><button id="btn-cuenta" class="account-trigger hidden" type="button" onclick="navegarInicioSesion()"><span id="account-trigger-avatar" class="account-avatar account-avatar-small">C</span><span id="account-trigger-name">Mi cuenta</span><span aria-hidden="true">⌄</span></button></div>
+</header>
+<nav class="mobile-bottom-nav" aria-label="Navegación rápida"><button type="button" onclick="navegarInicio()"><span>⌂</span><small>Inicio</small></button><button type="button" onclick="navegarCatalogo()"><span>▦</span><small>Catálogo</small></button><a class="mobile-cart" href="carrito.html"><span>🛒</span><small>Carrito</small><b id="mobile-cart-count">0</b></a><button type="button" onclick="navegarContacto()"><span>✉</span><small>Contacto</small></button><button id="mobile-account-button" type="button" onclick="navegarInicioSesion()"><span>♡</span><small>Iniciar sesión</small></button></nav>
+<button id="mobile-theme-toggle" class="mobile-theme-toggle" type="button" onclick="toggleTheme()" aria-label="Cambiar tema">☾</button>
+
+<main class="info-page-main about-page">
+  <section class="info-hero">
+    <span class="home-kicker">CAPRI · SOBRE NOSOTROS</span>
+    <h1>Refacciones que acompañan cada camino.</h1>
+    <p>En Capri queremos hacer más sencillo encontrar la pieza correcta, con atención cercana y opciones para distintos vehículos y necesidades.</p>
+    <a class="hero-cta" href="catalogo.html">Explorar catálogo <span aria-hidden="true">→</span></a>
+    <div class="about-stats" aria-label="Capri en números"><div><strong>+25</strong><span>Años de experiencia</span></div><div><strong>+250,000</strong><span>Ventas realizadas</span></div><div><strong>+10,000</strong><span>Clientes satisfechos</span></div></div>
+  </section>
+  <section class="info-content-section">
+    <div class="info-section-heading"><span class="home-kicker">NUESTRA HISTORIA</span><h2>Una idea: ayudarte a encontrar lo que buscas.</h2></div>
+    <div class="about-story"><p>Capri nace de una idea sencilla: que conseguir una refacción no tenga que ser complicado. Queremos reunir piezas, información y atención en un mismo lugar para que cada cliente pueda avanzar con confianza en el mantenimiento o reparación de su vehículo.</p><p>Con el tiempo, buscamos crecer junto con las personas y talleres que nos eligen, aprendiendo de sus necesidades y ampliando las opciones disponibles. Cada consulta y cada compra nos recuerda que detrás de una pieza hay un vehículo, un trabajo y una historia que sigue su camino.</p><p>Este texto es una propuesta inicial para la historia de Capri y puede ajustarse cuando definamos los hitos reales de la empresa.</p></div>
+  </section>
+  <section class="about-values" aria-label="Lo que nos guía"><article><span>01</span><h3>Orientación clara</h3><p>Queremos ayudarte a identificar la pieza adecuada para tu necesidad.</p></article><article><span>02</span><h3>Variedad</h3><p>Trabajamos con marcas y opciones para diferentes vehículos.</p></article><article><span>03</span><h3>Atención cercana</h3><p>Buscamos que cada compra tenga acompañamiento y seguimiento.</p></article></section>
+</main>
+<footer class="site-footer"><p>© Capri. <a href="contacto.html">Contacto</a> · <a href="../index.html#inicio">Inicio</a></p></footer>
+<script src="../js/app.js"></script>
+</body>
+</html>

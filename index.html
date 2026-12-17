@@ -9,15 +9,15 @@
 <body>
 
 <header>
-  <a class="brand" id="nosotros" href="#inicio" aria-label="Capri, ir al inicio">
+  <a class="brand" href="#inicio" aria-label="Capri, ir al inicio">
     <div class="brand-badge">C</div>
     <span>Capri <small style="font-weight:500;font-size:0.72rem;color:var(--muted);display:block;">Gestión de Pedidos y Ventas</small></span>
   </a>
   <nav class="main-nav" aria-label="Navegación principal">
     <a href="#inicio">Inicio</a>
     <a href="pages/catalogo.html">Catálogo</a>
-    <a href="#nosotros">Nosotros</a>
-    <a href="#contacto">Contacto</a>
+    <a href="pages/nosotros.html">Nosotros</a>
+    <a href="pages/contacto.html">Contacto</a>
   </nav>
   <div class="header-right">
     <button id="theme-toggle" class="theme-toggle" type="button" onclick="toggleTheme()" aria-label="Activar modo claro" title="Cambiar modo de color">☾</button>
@@ -25,16 +25,37 @@
       🛒 Carrito <span id="cart-count" class="cart-count">0</span>
     </button>
     <button id="btn-acceso-admin" class="btn-header" onclick="mostrarLogin()">Inicio de sesión</button>
-    <button id="btn-cerrar-admin" class="btn-header hidden" style="color:#fca5a5;border-color:var(--red-border);" onclick="cerrarSesionAdmin()">🚪 Cerrar Sesión</button>
+    <button id="btn-cuenta" class="account-trigger hidden" type="button" aria-expanded="false" aria-controls="account-panel" onclick="toggleAccountPanel()"><span id="account-trigger-avatar" class="account-avatar account-avatar-small">C</span><span id="account-trigger-name">Mi cuenta</span><span aria-hidden="true">⌄</span></button>
   </div>
 </header>
+
+<section id="account-panel" class="account-panel hidden" aria-label="Cuenta Capri">
+  <div class="account-profile"><img id="account-photo" class="account-avatar" alt="Foto de perfil"><div><strong id="account-name">Cuenta Capri</strong><span id="account-role">Cliente</span></div><button type="button" class="account-close" aria-label="Cerrar menú de cuenta" onclick="toggleAccountPanel(false)">&times;</button></div>
+  <div class="account-links">
+    <span class="account-group-title">CLIENTE</span>
+    <button type="button" onclick="seleccionarHerramienta('cli-inicio')"><span>⌂</span> Inicio</button>
+    <button type="button" onclick="seleccionarHerramienta('cli-catalogo')"><span>▦</span> Catálogo</button>
+    <button type="button" onclick="abrirCarrito();toggleAccountPanel(false)"><span>🛒</span> Carrito y pedidos</button>
+    <button type="button" onclick="seleccionarHerramienta('cli-elaborar')"><span>▤</span> Elaborar factura</button>
+    <button type="button" onclick="seleccionarHerramienta('cli-consultar')"><span>⌕</span> Consultar factura</button>
+    <span class="account-group-title">ADMINISTRACIÓN</span>
+    <button type="button" onclick="seleccionarHerramienta('adm-catalogo')"><span>📦</span> Catálogo e inventario</button>
+    <button type="button" onclick="seleccionarHerramienta('adm-alta')"><span>➕</span> Dar de alta producto</button>
+    <button type="button" onclick="seleccionarHerramienta('adm-oc')"><span>🧾</span> Órdenes de compra</button>
+    <button type="button" onclick="seleccionarHerramienta('adm-factura')"><span>📄</span> Elaborar factura</button>
+    <button type="button" onclick="seleccionarHerramienta('adm-consulta')"><span>🔎</span> Consulta de factura</button>
+    <button type="button" onclick="seleccionarHerramienta('adm-almacenes')"><span>🗄️</span> Almacenes</button>
+  </div>
+  <div class="account-settings hidden"><button type="button" class="account-back" onclick="cerrarConfiguraciones()">‹ Volver al menú</button><h3>Configuraciones</h3><label class="account-photo-upload">Foto de perfil<input type="file" accept="image/jpeg,image/png,image/webp" onchange="actualizarFotoPerfil(event)"><small>JPG, PNG o WebP · máximo 3 MB</small></label><button type="button" onclick="toggleTheme()"><span>☼</span> Cambiar tema claro / oscuro</button></div>
+  <div class="account-actions"><button type="button" onclick="abrirConfiguraciones()"><span>⚙</span> Configuraciones</button><button type="button" class="account-logout" onclick="cerrarSesionAdmin()"><span>↪</span> Cerrar sesión</button></div>
+</section>
 
 <nav class="mobile-bottom-nav" aria-label="Navegación rápida">
   <button type="button" onclick="navegarInicio()"><span aria-hidden="true">⌂</span><small>Inicio</small></button>
   <button type="button" onclick="navegarCatalogo()"><span aria-hidden="true">▦</span><small>Catálogo</small></button>
   <button class="mobile-cart" type="button" onclick="abrirCarrito()"><span aria-hidden="true">🛒</span><small>Carrito</small><b id="mobile-cart-count">0</b></button>
   <button type="button" onclick="navegarContacto()"><span aria-hidden="true">✉</span><small>Contacto</small></button>
-  <button type="button" onclick="navegarInicioSesion()"><span aria-hidden="true">♙</span><small>Iniciar sesión</small></button>
+  <button id="mobile-account-button" type="button" onclick="navegarInicioSesion()"><span aria-hidden="true">♙</span><small>Iniciar sesión</small></button>
 </nav>
 <button id="mobile-theme-toggle" class="mobile-theme-toggle" type="button" onclick="toggleTheme()" aria-label="Activar modo claro" title="Cambiar modo de color">☾</button>
 <div id="carrito-overlay" class="cart-overlay hidden" onclick="cerrarCarritoSiFondo(event)">
@@ -53,11 +74,11 @@
       <button id="tab-registro" class="login-tab" type="button" role="tab" aria-selected="false" aria-controls="panel-registro" onclick="cambiarPestanaLogin('registro')">Registrarse</button>
     </div>
     <div id="panel-login" role="tabpanel" aria-labelledby="tab-login">
-      <h2 id="login-titulo">Acceso al Panel Administrativo</h2>
-      <p>Ingresa tus credenciales de administrador para continuar.</p>
+      <h2 id="login-titulo">Inicia sesión en Capri</h2>
+      <p>Ingresa con el correo de tu cuenta o tu usuario de administrador.</p>
       <div class="form-group"><label for="adm-usuario">Usuario</label><input type="text" id="adm-usuario" autocomplete="username" placeholder="Usuario"></div>
       <div class="form-group"><label for="adm-password">Contraseña</label><input type="password" id="adm-password" autocomplete="current-password" placeholder="Contraseña" onkeydown="if(event.key==='Enter') verificarAccesoAdmin()"></div>
-      <button class="btn btn-primary" style="width:100%;" onclick="verificarAccesoAdmin()">Ingresar al Panel</button>
+      <button class="btn btn-primary" style="width:100%;" onclick="verificarAccesoAdmin()">Ingresar</button>
       <div id="login-hint" class="login-hint">Demo: usuario <strong>admin</strong> · contraseña <strong>1234</strong></div>
     </div>
     <div id="panel-registro" class="hidden" role="tabpanel" aria-labelledby="tab-registro">
@@ -81,16 +102,6 @@
     <button id="btn-cli-elaborar" onclick="irCliente('cli-elaborar')">Elaborar Factura</button>
     <button id="btn-cli-consultar" onclick="irCliente('cli-consultar')">Consultar Factura</button>
   </aside>
-  <div class="client-tools">
-    <button id="client-tools-toggle" class="client-tools-toggle" type="button" aria-expanded="false" aria-controls="client-tools-menu" onclick="toggleClientTools()"><span aria-hidden="true">☷</span><span>Herramientas</span></button>
-    <nav id="client-tools-menu" class="client-tools-menu hidden" aria-label="Herramientas y extras">
-      <button type="button" onclick="seleccionarHerramienta('cli-catalogo')"><span aria-hidden="true">▦</span> Catálogo</button>
-      <button type="button" onclick="abrirCarrito();toggleClientTools(false)"><span aria-hidden="true">🛒</span> Carrito</button>
-      <button type="button" onclick="seleccionarHerramienta('cli-elaborar')"><span aria-hidden="true">▤</span> Elaborar factura</button>
-      <button type="button" onclick="seleccionarHerramienta('cli-consultar')"><span aria-hidden="true">⌕</span> Consultar factura</button>
-    </nav>
-  </div>
-
   <main>
     <!-- Catálogo cliente -->
     <section id="win-cli-inicio" class="win-cliente">
@@ -108,16 +119,32 @@
           </article>
           <article class="hero-slide hero-slide-three">
             <img class="hero-background" src="assets/capri-hero.png" alt="" aria-hidden="true">
-            <div class="hero-slide-content"><span class="hero-eyebrow">CAPRI · CALIDAD Y SERVICIO</span><h2>Tu operación merece respaldo.</h2><p>Atención cercana y productos para resolver lo que tu negocio necesita.</p><a class="hero-cta" href="#contacto">Conócenos <span aria-hidden="true">→</span></a></div>
+            <div class="hero-slide-content"><span class="hero-eyebrow">CAPRI · CALIDAD Y SERVICIO</span><h2>Tu operación merece respaldo.</h2><p>Atención cercana y productos para resolver lo que tu negocio necesita.</p><a class="hero-cta" href="pages/nosotros.html">Conócenos <span aria-hidden="true">→</span></a></div>
             <span class="hero-slide-index">03 <i>/ 03</i></span>
           </article>
         </div>
         <div class="hero-dots" aria-hidden="true"><span class="active"></span><span></span><span></span></div>
       </section>
-      <section class="home-bento-grid" aria-label="Explora Capri">
-        <article class="home-bento-card home-bento-card-featured"><span class="home-bento-label">CAPRI · REFACCIONES Y SERVICIO</span><h2>Encuentra la pieza que buscas.</h2><p>Explora el catálogo completo con búsqueda y filtros por categoría.</p><a class="hero-cta" href="pages/catalogo.html">Ir al catálogo <span aria-hidden="true">→</span></a></article>
-        <article class="home-bento-card"><span class="home-bento-number">01</span><h3>Selección confiable</h3><p>Productos para mantenimiento, reparación y operación.</p></article>
-        <article class="home-bento-card"><span class="home-bento-number">02</span><h3>Compra sencilla</h3><p>Agrega productos al carrito y continúa con tu pedido.</p><button class="btn btn-outline" type="button" onclick="abrirCarrito()">Ver mi carrito</button></article>
+      <section class="home-stats" aria-label="Capri en números">
+        <div><strong>+25</strong><span>Años de experiencia</span></div><div><strong>+250,000</strong><span>Ventas realizadas</span></div><div><strong>+10,000</strong><span>Clientes satisfechos</span></div>
+      </section>
+      <section class="home-section" aria-labelledby="home-best-title">
+        <div class="home-section-heading"><div><span class="home-kicker">SELECCIÓN CAPRI</span><h2 id="home-best-title">Piezas más vendidas</h2><p>Encuentra rápido algunas de las piezas favoritas de nuestros clientes.</p></div><a class="hero-cta" href="pages/catalogo.html">Ver catálogo completo <span aria-hidden="true">→</span></a></div>
+        <div id="home-best-sellers" class="home-product-grid"></div>
+      </section>
+      <section class="home-section" aria-labelledby="home-brands-title">
+        <div class="home-section-heading"><div><span class="home-kicker">MARCAS QUE TRABAJAMOS</span><h2 id="home-brands-title">Refacciones de marcas confiables</h2></div><div class="carousel-controls"><button type="button" aria-label="Ver marcas anteriores" onclick="desplazarCarrusel('home-brands-track',-1)">‹</button><button type="button" aria-label="Ver más marcas" onclick="desplazarCarrusel('home-brands-track',1)">›</button></div></div>
+        <div id="home-brands-track" class="brand-track" tabindex="0" aria-label="Marcas disponibles">
+          <span>Renault</span><span>Peugeot</span><span>Fiat</span><span>Stellantis</span><span>Jeep</span><span>RAM</span><span>C-Autoparts</span><span>Chrysler</span><span>Eurorepar</span><span>Mopar</span><span>Dodge</span><span>Kirkland</span><span>Y más</span>
+        </div>
+      </section>
+      <section class="home-section" aria-labelledby="home-reviews-title">
+        <div class="home-section-heading"><div><span class="home-kicker">EXPERIENCIAS CAPRI</span><h2 id="home-reviews-title">Clientes satisfechos</h2><p>Opiniones de ejemplo para mostrar cómo se verá esta sección.</p></div><div class="carousel-controls"><button type="button" aria-label="Ver opinión anterior" onclick="desplazarCarrusel('home-reviews-track',-1)">‹</button><button type="button" aria-label="Ver más opiniones" onclick="desplazarCarrusel('home-reviews-track',1)">›</button></div></div>
+        <div id="home-reviews-track" class="review-track" tabindex="0" aria-label="Opiniones de clientes">
+          <article class="review-card"><div class="review-person"><div class="review-avatar" aria-hidden="true">MG</div><div><strong>María G.</strong><span>Compra verificada</span></div></div><div class="review-stars" aria-label="5 de 5 estrellas">★★★★★</div><p>“Encontré la refacción que necesitaba y recibí muy buena atención durante mi compra.”</p><span class="review-source">Mercado Libre</span></article>
+          <article class="review-card"><div class="review-person"><div class="review-avatar" aria-hidden="true">CR</div><div><strong>Carlos R.</strong><span>Compra verificada</span></div></div><div class="review-stars" aria-label="5 de 5 estrellas">★★★★★</div><p>“El pedido llegó bien empacado y en el tiempo esperado. Volvería a comprar.”</p><span class="review-source">Amazon</span></article>
+          <article class="review-card"><div class="review-person"><div class="review-avatar" aria-hidden="true">AL</div><div><strong>Andrea L.</strong><span>Comunidad Capri</span></div></div><div class="review-stars" aria-label="5 de 5 estrellas">★★★★★</div><p>“Me ayudaron a identificar la pieza correcta. El proceso fue sencillo.”</p><span class="review-source">TikTok</span></article>
+        </div>
       </section>
     </section>
 
@@ -203,306 +230,8 @@
   </main>
 </div>
 
-<!-- ================= VISTA ADMIN (BLOQUEADA HASTA LOGIN) ================= -->
-<div id="vista-admin" class="app-container hidden">
-  <aside class="sub-nav">
-    <div class="sub-nav-title">Procesos del Administrador</div>
-    <button id="btn-adm-catalogo" class="active" onclick="irAdmin('adm-catalogo')">📦 Catálogo e Inventario</button>
-    <button id="btn-adm-alta" onclick="irAdmin('adm-alta')">➕ Dar de Alta Producto</button>
-    <button id="btn-adm-oc" onclick="irAdmin('adm-oc')">🧾 Elaborar Orden de Compra</button>
-    <button id="btn-adm-factura" onclick="irAdmin('adm-factura')">📄 Elaborar Factura</button>
-    <button id="btn-adm-consulta" onclick="irAdmin('adm-consulta')">🔎 Consulta de Factura</button>
-    <button id="btn-adm-almacenes" onclick="irAdmin('adm-almacenes')">🗄️ Almacenes del Sistema</button>
-  </aside>
-
-  <main>
-    <!-- Catálogo admin -->
-    <section id="win-adm-catalogo" class="win-admin">
-      <div class="section-header">
-        <h2>Catálogo e Inventario (Admin)</h2>
-        <span class="process-pill">Consulta de productos y stock</span>
-      </div>
-      <div class="catalog-toolbar">
-        <input type="text" id="filtro-busqueda-admin" placeholder="🔍 Buscar producto..." oninput="renderCatalogo('admin')">
-        <select id="filtro-categoria-admin" onchange="renderCatalogo('admin')">
-          <option value="">Todas las categorías</option>
-          <option value="Bombas">Bombas</option>
-          <option value="Filtros">Filtros</option>
-          <option value="Tubería">Tubería</option>
-          <option value="Refacciones">Refacciones</option>
-        </select>
-      </div>
-      <div id="catalogo-grid-admin" class="product-grid" style="margin-bottom:22px;"></div>
-      <div class="window-panel">
-        <h3>Tabla de Inventario Detallado</h3>
-        <div style="overflow-x:auto;"><table class="data-table" id="tabla-inventario-admin"></table></div>
-      </div>
-    </section>
-
-    <!-- Alta producto -->
-    <section id="win-adm-alta" class="win-admin hidden">
-      <div class="section-header">
-        <h2>Dar de Alta Producto</h2>
-        <span class="process-pill">Captura completa de datos del producto</span>
-      </div>
-      <div class="window-panel" style="max-width:780px;">
-        <h3>Ficha de Nuevo Producto</h3>
-        <div class="grid-2">
-          <div class="form-group">
-            <label>SKU / ID del producto</label>
-            <input type="text" id="adm-prod-id" placeholder="Ej. P007">
-          </div>
-          <div class="form-group">
-            <label>Nombre del producto</label>
-            <input type="text" id="adm-prod-nombre" placeholder="Ej. Válvula de alivio 3/4">
-          </div>
-        </div>
-        <div class="grid-3">
-          <div class="form-group">
-            <label>Categoría</label>
-            <select id="adm-prod-cat">
-              <option>Bombas</option>
-              <option>Filtros</option>
-              <option>Tubería</option>
-              <option>Refacciones</option>
-            </select>
-          </div>
-          <div class="form-group">
-            <label>Marca</label>
-            <input type="text" id="adm-prod-marca" placeholder="Ej. Capri Industrial">
-          </div>
-          <div class="form-group">
-            <label>Modelo</label>
-            <input type="text" id="adm-prod-modelo" placeholder="Ej. VA-34">
-          </div>
-        </div>
-        <div class="form-group">
-          <label>Características técnicas</label>
-          <textarea id="adm-prod-carac" rows="2" placeholder="Latón, 150 PSI, rosca 3/4..."></textarea>
-        </div>
-        <div class="form-group product-image-upload">
-          <label for="adm-prod-images">Fotos del producto</label>
-          <input type="file" id="adm-prod-images" accept="image/jpeg,image/png,image/webp" multiple>
-          <small>Hasta 8 imágenes JPG, PNG o WebP (máximo 5 MB cada una).</small>
-          <div id="adm-prod-images-preview" class="upload-image-preview" aria-live="polite"></div>
-        </div>
-        <div class="grid-3">
-          <div class="form-group">
-            <label>Costo de compra ($)</label>
-            <input type="number" id="adm-prod-costo" value="280">
-          </div>
-          <div class="form-group">
-            <label>Precio de venta ($)</label>
-            <input type="number" id="adm-prod-precio" value="450">
-          </div>
-          <div class="form-group">
-            <label>Stock inicial</label>
-            <input type="number" id="adm-prod-stock" value="10">
-          </div>
-        </div>
-        <div class="grid-2">
-          <div class="form-group">
-            <label>Stock mínimo de alerta</label>
-            <input type="number" id="adm-prod-stock-min" value="3">
-          </div>
-          <div class="form-group">
-            <label>Proveedor habitual</label>
-            <select id="adm-prod-proveedor"></select>
-          </div>
-        </div>
-        <button class="btn btn-primary" onclick="altaProductoAdmin()">Guardar Producto en Catálogo</button>
-      </div>
-    </section>
-
-    <!-- Orden de compra -->
-    <section id="win-adm-oc" class="win-admin hidden">
-      <div class="section-header">
-        <h2>Elaborar Orden de Compra</h2>
-        <span class="process-pill">Datos completos de compra y proveedor</span>
-      </div>
-      <div class="window-panel" style="max-width:780px;">
-        <h3>Datos de la Orden de Compra</h3>
-        <div class="grid-2">
-          <div class="form-group">
-            <label>Producto a reabastecer</label>
-            <select id="adm-oc-producto" onchange="actualizarCostoOC()"></select>
-          </div>
-          <div class="form-group">
-            <label>Proveedor</label>
-            <select id="adm-oc-proveedor"></select>
-          </div>
-        </div>
-        <div class="grid-3">
-          <div class="form-group">
-            <label>Cantidad solicitada</label>
-            <input type="number" id="adm-oc-cantidad" value="10" min="1" oninput="calcularTotalOC()">
-          </div>
-          <div class="form-group">
-            <label>Costo unitario ($)</label>
-            <input type="number" id="adm-oc-costo" value="280" oninput="calcularTotalOC()">
-          </div>
-          <div class="form-group">
-            <label>Moneda</label>
-            <select id="adm-oc-moneda">
-              <option>MXN</option>
-              <option>USD</option>
-            </select>
-          </div>
-        </div>
-        <div class="grid-3">
-          <div class="form-group">
-            <label>Fecha de emisión</label>
-            <input type="date" id="adm-oc-fecha-emision">
-          </div>
-          <div class="form-group">
-            <label>Fecha estimada de entrega</label>
-            <input type="date" id="adm-oc-fecha-entrega">
-          </div>
-          <div class="form-group">
-            <label>Condiciones de pago</label>
-            <select id="adm-oc-condiciones">
-              <option>Contado</option>
-              <option>Crédito 15 días</option>
-              <option>Crédito 30 días</option>
-            </select>
-          </div>
-        </div>
-        <div class="form-group">
-          <label>Observaciones / Instrucciones de envío</label>
-          <textarea id="adm-oc-obs" rows="2" placeholder="Ej. Entregar en almacén central..."></textarea>
-        </div>
-        <div style="background:var(--surface-2);padding:12px 14px;border-radius:10px;border:1px solid var(--border);margin-bottom:14px;font-size:0.9rem;">
-          <div style="display:flex;justify-content:space-between;"><span>Subtotal:</span><strong id="adm-oc-subtotal">$0</strong></div>
-          <div style="display:flex;justify-content:space-between;"><span>IVA (16%):</span><strong id="adm-oc-iva">$0</strong></div>
-          <div style="display:flex;justify-content:space-between;font-size:1.05rem;margin-top:6px;color:#f87171;"><span>Total:</span><strong id="adm-oc-total">$0</strong></div>
-        </div>
-        <div style="display:flex;gap:10px;flex-wrap:wrap;">
-          <button class="btn btn-primary" onclick="confirmarOCAdmin()">Confirmar y Guardar Orden de Compra</button>
-        </div>
-      </div>
-    </section>
-
-    <!-- Elaborar factura admin -->
-    <section id="win-adm-factura" class="win-admin hidden">
-      <div class="section-header">
-        <h2>Elaborar Factura (Admin)</h2>
-        <span class="process-pill">Datos fiscales y de pago completos</span>
-      </div>
-      <div class="window-panel" style="max-width:760px;">
-        <h3>Facturación desde Administración</h3>
-        <div class="form-group">
-          <label>Pedido a facturar</label>
-          <select id="adm-fact-pedido"></select>
-        </div>
-        <div class="grid-2">
-          <div class="form-group">
-            <label>RFC del cliente</label>
-            <input type="text" id="adm-fact-rfc" value="CAPR900101ABC">
-          </div>
-          <div class="form-group">
-            <label>Razón Social</label>
-            <input type="text" id="adm-fact-razon" value="Cliente Capri S.A. de C.V.">
-          </div>
-        </div>
-        <div class="grid-2">
-          <div class="form-group">
-            <label>Régimen Fiscal</label>
-            <select id="adm-fact-regimen">
-              <option>601 - General de Ley Personas Morales</option>
-              <option>612 - Personas Físicas con Actividades Empresariales</option>
-              <option>626 - Régimen Simplificado de Confianza</option>
-            </select>
-          </div>
-          <div class="form-group">
-            <label>Código Postal Fiscal</label>
-            <input type="text" id="adm-fact-cp" value="64000">
-          </div>
-        </div>
-        <div class="grid-2">
-          <div class="form-group">
-            <label>Uso de CFDI</label>
-            <select id="adm-fact-uso">
-              <option>G03 - Gastos en general</option>
-              <option>G01 - Adquisición de mercancías</option>
-            </select>
-          </div>
-          <div class="form-group">
-            <label>Método de pago</label>
-            <select id="adm-fact-metodo">
-              <option>PUE - Pago en una sola exhibición</option>
-              <option>PPD - Pago en parcialidades o diferido</option>
-            </select>
-          </div>
-        </div>
-        <div class="grid-2">
-          <div class="form-group">
-            <label>Forma de pago</label>
-            <select id="adm-fact-forma">
-              <option>03 - Transferencia electrónica de fondos</option>
-              <option>04 - Tarjeta de crédito</option>
-              <option>01 - Efectivo</option>
-            </select>
-          </div>
-          <div class="form-group">
-            <label>Correo de envío</label>
-            <input type="email" id="adm-fact-correo" value="facturacion@clientecapri.mx">
-          </div>
-        </div>
-        <button class="btn btn-primary" onclick="elaborarFacturaAdmin()">Elaborar Factura</button>
-      </div>
-    </section>
-
-    <!-- Consulta factura admin -->
-    <section id="win-adm-consulta" class="win-admin hidden">
-      <div class="section-header">
-        <h2>Consulta de Factura (Admin)</h2>
-        <span class="process-pill">Búsqueda avanzada en almacén de facturas</span>
-      </div>
-      <div class="window-panel" style="max-width:760px;">
-        <h3>Buscar en Almacén de Facturas</h3>
-        <div class="grid-2">
-          <div class="form-group">
-            <label>RFC, ID de pedido, ID de factura o razón social</label>
-            <input type="text" id="adm-buscar-criterio" value="CAPR900101ABC">
-          </div>
-          <div class="form-group">
-            <label>Filtrar por estado</label>
-            <select id="adm-buscar-estado">
-              <option value="">Todas</option>
-              <option value="Timbrada">Timbrada</option>
-              <option value="Cancelada">Cancelada</option>
-            </select>
-          </div>
-        </div>
-        <button class="btn btn-primary" onclick="consultarFacturaAdmin()">Buscar Factura</button>
-        <div id="adm-buscar-resultado" style="background:var(--surface-2);padding:14px;border-radius:10px;border:1px solid var(--border);min-height:70px;font-size:0.88rem;margin-top:16px;">Sin consulta.</div>
-      </div>
-    </section>
-
-    <!-- Almacenes -->
-    <section id="win-adm-almacenes" class="win-admin hidden">
-      <div class="section-header">
-        <h2>Almacenes del Sistema</h2>
-        <span class="process-pill">Pedidos · Facturas · Órdenes de Compra</span>
-      </div>
-      <div class="window-panel" style="margin-bottom:20px;">
-        <h3>Almacén de Pedidos</h3>
-        <div style="overflow-x:auto;"><table class="data-table" id="tabla-pedidos"></table></div>
-      </div>
-      <div class="window-panel" style="margin-bottom:20px;">
-        <h3>Almacén de Facturas</h3>
-        <div style="overflow-x:auto;"><table class="data-table" id="tabla-facturas"></table></div>
-      </div>
-      <div class="window-panel">
-        <h3>Almacén de Órdenes de Compra</h3>
-        <div style="overflow-x:auto;"><table class="data-table" id="tabla-oc"></table></div>
-      </div>
-    </section>
-  </main>
-</div>
-
-<footer class="site-footer" id="contacto">
-  <p>© Capri. Creado por Capri.</p>
+<footer class="site-footer">
+  <p>© Capri. <a href="pages/contacto.html">Contacto</a> · <a href="pages/nosotros.html">Sobre nosotros</a></p>
 </footer>
 
 <script src="js/app.js"></script>

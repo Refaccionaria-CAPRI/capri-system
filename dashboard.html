@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Dashboard | Capri</title>
+<link rel="stylesheet" href="css/styles.css">
+</head>
+<body class="dashboard-page"><!-- ================= VISTA ADMIN (BLOQUEADA HASTA LOGIN) ================= -->
+<div id="vista-admin" class="app-container hidden">
+  <aside class="sub-nav dashboard-sidebar">
+    <div class="dashboard-sidebar-top">
+  <div class="brand dashboard-brand" aria-label="Capri"><span class="brand-badge">C</span><span>Capri<small>Dashboard</small></span></div>
+  <a class="dashboard-visit" href="index.html" target="_blank" rel="noopener noreferrer"><span aria-hidden="true">↗</span> Visitar página</a>
+</div>
+    <div class="sub-nav-title">Procesos del Administrador</div>
+    <button id="btn-adm-catalogo" class="active" onclick="irAdmin('adm-catalogo')">📦 Catálogo e Inventario</button>
+    <button id="btn-adm-alta" onclick="irAdmin('adm-alta')">➕ Dar de Alta Producto</button>
+    <button id="btn-adm-oc" onclick="irAdmin('adm-oc')">🧾 Elaborar Orden de Compra</button>
+    <button id="btn-adm-factura" onclick="irAdmin('adm-factura')">📄 Elaborar Factura</button>
+    <button id="btn-adm-consulta" onclick="irAdmin('adm-consulta')">🔎 Consulta de Factura</button>
+    <button id="btn-adm-almacenes" onclick="irAdmin('adm-almacenes')">🗄️ Almacenes del Sistema</button>
+    <div class="dashboard-sidebar-profile">
+      <img id="account-photo" alt="Foto de perfil">
+      <div class="dashboard-profile-copy"><strong id="account-name">Administrador</strong><small id="account-role">Administrador</small></div>
+      <button type="button" onclick="abrirConfiguraciones()">⚙ Configuraciones</button>
+      <div class="account-settings dashboard-settings hidden"><button type="button" class="account-back" onclick="cerrarConfiguraciones()">‹ Volver</button><label class="account-photo-upload">Foto de perfil<input type="file" accept="image/jpeg,image/png,image/webp" onchange="actualizarFotoPerfil(event)"><small>JPG, PNG o WebP · máximo 3 MB</small></label><button type="button" onclick="toggleTheme()"><span>☼</span> Cambiar tema</button></div>
+      <button type="button" onclick="cerrarSesionAdmin()">Cerrar sesión</button>
+    </div>  </aside>
+
+  <main>
+    <!-- Catálogo admin -->
+    <section id="win-adm-catalogo" class="win-admin">
+      <div class="section-header">
+        <h2>Catálogo e Inventario (Admin)</h2>
+        <span class="process-pill">Consulta de productos y stock</span>
+      </div>
+      <div class="catalog-toolbar">
+        <input type="text" id="filtro-busqueda-admin" placeholder="🔍 Buscar producto..." oninput="renderCatalogo('admin')">
+        <select id="filtro-categoria-admin" onchange="renderCatalogo('admin')">
+          <option value="">Todas las categorías</option>
+          <option value="Bombas">Bombas</option>
+          <option value="Filtros">Filtros</option>
+          <option value="Tubería">Tubería</option>
+          <option value="Refacciones">Refacciones</option>
+        </select>
+      </div>
+      <div id="catalogo-grid-admin" class="product-grid" style="margin-bottom:22px;"></div>
+      <div class="window-panel">
+        <h3>Tabla de Inventario Detallado</h3>
+        <div style="overflow-x:auto;"><table class="data-table" id="tabla-inventario-admin"></table></div>
+      </div>
+    </section>
+
+    <!-- Alta producto -->
+    <section id="win-adm-alta" class="win-admin hidden">
+      <div class="section-header">
+        <h2>Dar de Alta Producto</h2>
+        <span class="process-pill">Captura completa de datos del producto</span>
+      </div>
+      <div class="window-panel" style="max-width:780px;">
+        <h3>Ficha de Nuevo Producto</h3>
+        <div class="grid-2">
+          <div class="form-group">
+            <label>SKU / ID del producto</label>
+            <input type="text" id="adm-prod-id" placeholder="Ej. P007">
+          </div>
+          <div class="form-group">
+            <label>Nombre del producto</label>
+            <input type="text" id="adm-prod-nombre" placeholder="Ej. Válvula de alivio 3/4">
+          </div>
+        </div>
+        <div class="grid-3">
+          <div class="form-group">
+            <label>Categoría</label>
+            <select id="adm-prod-cat">
+              <option>Bombas</option>
+              <option>Filtros</option>
+              <option>Tubería</option>
+              <option>Refacciones</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Marca</label>
+            <input type="text" id="adm-prod-marca" placeholder="Ej. Capri Industrial">
+          </div>
+          <div class="form-group">
+            <label>Modelo</label>
+            <input type="text" id="adm-prod-modelo" placeholder="Ej. VA-34">
+          </div>
+        </div>
+        <div class="form-group">
+          <label>Características técnicas</label>
+          <textarea id="adm-prod-carac" rows="2" placeholder="Latón, 150 PSI, rosca 3/4..."></textarea>
+        </div>
+        <div class="form-group product-image-upload">
+          <label for="adm-prod-images">Fotos del producto</label>
+          <input type="file" id="adm-prod-images" accept="image/jpeg,image/png,image/webp" multiple>
+          <small>Hasta 8 imágenes JPG, PNG o WebP (máximo 5 MB cada una).</small>
+          <div id="adm-prod-images-preview" class="upload-image-preview" aria-live="polite"></div>
+        </div>
+        <div class="grid-3">
+          <div class="form-group">
+            <label>Costo de compra ($)</label>
+            <input type="number" id="adm-prod-costo" value="280">
+          </div>
+          <div class="form-group">
+            <label>Precio de venta ($)</label>
+            <input type="number" id="adm-prod-precio" value="450">
+          </div>
+          <div class="form-group">
+            <label>Stock inicial</label>
+            <input type="number" id="adm-prod-stock" value="10">
+          </div>
+        </div>
+        <div class="grid-2">
+          <div class="form-group">
+            <label>Stock mínimo de alerta</label>
+            <input type="number" id="adm-prod-stock-min" value="3">
+          </div>
+          <div class="form-group">
+            <label>Proveedor habitual</label>
+            <select id="adm-prod-proveedor"></select>
+          </div>
+        </div>
+        <button class="btn btn-primary" onclick="altaProductoAdmin()">Guardar Producto en Catálogo</button>
+      </div>
+    </section>
+
+    <!-- Orden de compra -->
+    <section id="win-adm-oc" class="win-admin hidden">
+      <div class="section-header">
+        <h2>Elaborar Orden de Compra</h2>
+        <span class="process-pill">Datos completos de compra y proveedor</span>
+      </div>
+      <div class="window-panel" style="max-width:780px;">
+        <h3>Datos de la Orden de Compra</h3>
+        <div class="grid-2">
+          <div class="form-group">
+            <label>Producto a reabastecer</label>
+            <select id="adm-oc-producto" onchange="actualizarCostoOC()"></select>
+          </div>
+          <div class="form-group">
+            <label>Proveedor</label>
+            <select id="adm-oc-proveedor"></select>
+          </div>
+        </div>
+        <div class="grid-3">
+          <div class="form-group">
+            <label>Cantidad solicitada</label>
+            <input type="number" id="adm-oc-cantidad" value="10" min="1" oninput="calcularTotalOC()">
+          </div>
+          <div class="form-group">
+            <label>Costo unitario ($)</label>
+            <input type="number" id="adm-oc-costo" value="280" oninput="calcularTotalOC()">
+          </div>
+          <div class="form-group">
+            <label>Moneda</label>
+            <select id="adm-oc-moneda">
+              <option>MXN</option>
+              <option>USD</option>
+            </select>
+          </div>
+        </div>
+        <div class="grid-3">
+          <div class="form-group">
+            <label>Fecha de emisión</label>
+            <input type="date" id="adm-oc-fecha-emision">
+          </div>
+          <div class="form-group">
+            <label>Fecha estimada de entrega</label>
+            <input type="date" id="adm-oc-fecha-entrega">
+          </div>
+          <div class="form-group">
+            <label>Condiciones de pago</label>
+            <select id="adm-oc-condiciones">
+              <option>Contado</option>
+              <option>Crédito 15 días</option>
+              <option>Crédito 30 días</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-group">
+          <label>Observaciones / Instrucciones de envío</label>
+          <textarea id="adm-oc-obs" rows="2" placeholder="Ej. Entregar en almacén central..."></textarea>
+        </div>
+        <div style="background:var(--surface-2);padding:12px 14px;border-radius:10px;border:1px solid var(--border);margin-bottom:14px;font-size:0.9rem;">
+          <div style="display:flex;justify-content:space-between;"><span>Subtotal:</span><strong id="adm-oc-subtotal">$0</strong></div>
+          <div style="display:flex;justify-content:space-between;"><span>IVA (16%):</span><strong id="adm-oc-iva">$0</strong></div>
+          <div style="display:flex;justify-content:space-between;font-size:1.05rem;margin-top:6px;color:#f87171;"><span>Total:</span><strong id="adm-oc-total">$0</strong></div>
+        </div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;">
+          <button class="btn btn-primary" onclick="confirmarOCAdmin()">Confirmar y Guardar Orden de Compra</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Elaborar factura admin -->
+    <section id="win-adm-factura" class="win-admin hidden">
+      <div class="section-header">
+        <h2>Elaborar Factura (Admin)</h2>
+        <span class="process-pill">Datos fiscales y de pago completos</span>
+      </div>
+      <div class="window-panel" style="max-width:760px;">
+        <h3>Facturación desde Administración</h3>
+        <div class="form-group">
+          <label>Pedido a facturar</label>
+          <select id="adm-fact-pedido"></select>
+        </div>
+        <div class="grid-2">
+          <div class="form-group">
+            <label>RFC del cliente</label>
+            <input type="text" id="adm-fact-rfc" value="CAPR900101ABC">
+          </div>
+          <div class="form-group">
+            <label>Razón Social</label>
+            <input type="text" id="adm-fact-razon" value="Cliente Capri S.A. de C.V.">
+          </div>
+        </div>
+        <div class="grid-2">
+          <div class="form-group">
+            <label>Régimen Fiscal</label>
+            <select id="adm-fact-regimen">
+              <option>601 - General de Ley Personas Morales</option>
+              <option>612 - Personas Físicas con Actividades Empresariales</option>
+              <option>626 - Régimen Simplificado de Confianza</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Código Postal Fiscal</label>
+            <input type="text" id="adm-fact-cp" value="64000">
+          </div>
+        </div>
+        <div class="grid-2">
+          <div class="form-group">
+            <label>Uso de CFDI</label>
+            <select id="adm-fact-uso">
+              <option>G03 - Gastos en general</option>
+              <option>G01 - Adquisición de mercancías</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Método de pago</label>
+            <select id="adm-fact-metodo">
+              <option>PUE - Pago en una sola exhibición</option>
+              <option>PPD - Pago en parcialidades o diferido</option>
+            </select>
+          </div>
+        </div>
+        <div class="grid-2">
+          <div class="form-group">
+            <label>Forma de pago</label>
+            <select id="adm-fact-forma">
+              <option>03 - Transferencia electrónica de fondos</option>
+              <option>04 - Tarjeta de crédito</option>
+              <option>01 - Efectivo</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Correo de envío</label>
+            <input type="email" id="adm-fact-correo" value="facturacion@clientecapri.mx">
+          </div>
+        </div>
+        <button class="btn btn-primary" onclick="elaborarFacturaAdmin()">Elaborar Factura</button>
+      </div>
+    </section>
+
+    <!-- Consulta factura admin -->
+    <section id="win-adm-consulta" class="win-admin hidden">
+      <div class="section-header">
+        <h2>Consulta de Factura (Admin)</h2>
+        <span class="process-pill">Búsqueda avanzada en almacén de facturas</span>
+      </div>
+      <div class="window-panel" style="max-width:760px;">
+        <h3>Buscar en Almacén de Facturas</h3>
+        <div class="grid-2">
+          <div class="form-group">
+            <label>RFC, ID de pedido, ID de factura o razón social</label>
+            <input type="text" id="adm-buscar-criterio" value="CAPR900101ABC">
+          </div>
+          <div class="form-group">
+            <label>Filtrar por estado</label>
+            <select id="adm-buscar-estado">
+              <option value="">Todas</option>
+              <option value="Timbrada">Timbrada</option>
+              <option value="Cancelada">Cancelada</option>
+            </select>
+          </div>
+        </div>
+        <button class="btn btn-primary" onclick="consultarFacturaAdmin()">Buscar Factura</button>
+        <div id="adm-buscar-resultado" style="background:var(--surface-2);padding:14px;border-radius:10px;border:1px solid var(--border);min-height:70px;font-size:0.88rem;margin-top:16px;">Sin consulta.</div>
+      </div>
+    </section>
+
+    <!-- Almacenes -->
+    <section id="win-adm-almacenes" class="win-admin hidden">
+      <div class="section-header">
+        <h2>Almacenes del Sistema</h2>
+        <span class="process-pill">Pedidos · Facturas · Órdenes de Compra</span>
+      </div>
+      <div class="window-panel" style="margin-bottom:20px;">
+        <h3>Almacén de Pedidos</h3>
+        <div style="overflow-x:auto;"><table class="data-table" id="tabla-pedidos"></table></div>
+      </div>
+      <div class="window-panel" style="margin-bottom:20px;">
+        <h3>Almacén de Facturas</h3>
+        <div style="overflow-x:auto;"><table class="data-table" id="tabla-facturas"></table></div>
+      </div>
+      <div class="window-panel">
+        <h3>Almacén de Órdenes de Compra</h3>
+        <div style="overflow-x:auto;"><table class="data-table" id="tabla-oc"></table></div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<script src="js/app.js"></script>
+</body>
+</html>

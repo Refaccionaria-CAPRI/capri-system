@@ -22,11 +22,15 @@ const DB = {
 
 let carrito = JSON.parse(localStorage.getItem('capri-carrito') || '[]');
 let adminAutenticado = false;
+let usuarioActivo = null;
 let apiConectada = false;
+const FOTO_PERFIL_DEFAULT = 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"%3E%3Crect width="96" height="96" rx="48" fill="%233f3f46"/%3E%3Ccircle cx="48" cy="35" r="17" fill="%23a1a1aa"/%3E%3Cpath d="M16 88c2-20 14-30 32-30s30 10 32 30" fill="%23a1a1aa"/%3E%3C/svg%3E';
 const API_URL = window.location.pathname.split('/').includes('pages') ? '../api/index.php' : 'api/index.php';
 const indiceImagenProducto = {};
 // Completar con el número internacional, solo dígitos, cuando esté disponible.
 const WHATSAPP_NUMBER = '';
+// Define el correo de Capri para habilitar el envío desde la página de contacto.
+const CONTACT_EMAIL = '';
 
 function escaparHTML(valor) {
   return String(valor ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -39,6 +43,25 @@ function urlImagenProducto(ruta) {
 function cambiarImagenProducto(id, indice) {
   indiceImagenProducto[id] = indice;
   renderCatalogo('cli');
+}
+
+function renderInicio() {
+  const contenedor = document.getElementById('home-best-sellers');
+  if (!contenedor) return;
+  const destacados = DB.productos.slice(0, 4);
+  contenedor.innerHTML = destacados.map(producto => `
+    <article class="home-product-card">
+      <div class="home-product-mark" aria-hidden="true">${escaparHTML((producto.marca || 'C').slice(0, 1).toUpperCase())}</div>
+      <span class="home-product-category">${escaparHTML(producto.categoria || 'Refacción')}</span>
+      <h3>${escaparHTML(producto.nombre)}</h3>
+      <p>${escaparHTML(producto.marca || 'Capri')}${producto.modelo ? ` · ${escaparHTML(producto.modelo)}` : ''}</p>
+      <div class="home-product-bottom"><strong>$${Number(producto.precio || 0).toLocaleString('es-MX')}</strong><button class="btn btn-primary" type="button" onclick="agregarAlCarrito('${escaparHTML(producto.id)}')">Agregar</button></div>
+    </article>`).join('');
+}
+
+function desplazarCarrusel(id, direccion) {
+  const carrusel = document.getElementById(id);
+  if (carrusel) carrusel.scrollBy({ left: direccion * Math.max(260, carrusel.clientWidth * 0.7), behavior: 'smooth' });
 }
 
 function cotizarPorWhatsApp(id) {
@@ -89,36 +112,144 @@ function irCliente(winId) {
     return;
   }
   document.getElementById('pantalla-login').classList.add('hidden');
-  document.getElementById('vista-admin').classList.add('hidden');
+  document.getElementById('vista-admin')?.classList.add('hidden');
   document.getElementById('vista-cliente').classList.remove('hidden');
-  document.getElementById('btn-acceso-admin').classList.remove('hidden');
-  document.getElementById('btn-cerrar-admin').classList.add('hidden');
-  adminAutenticado = false;
+  actualizarPanelCuenta();
 
   document.querySelectorAll('.win-cliente').forEach(el => el.classList.add('hidden'));
   document.getElementById('win-' + winId).classList.remove('hidden');
   document.querySelectorAll('#vista-cliente .sub-nav button').forEach(b => {
     b.classList.toggle('active', b.id === 'btn-' + winId);
   });
-  if (document.getElementById('client-tools-menu')) toggleClientTools(false);
-}
-
-function toggleClientTools(forceOpen) {
-  const menu = document.getElementById('client-tools-menu');
-  const button = document.getElementById('client-tools-toggle');
-  if (!menu || !button) return;
-  const abrir = typeof forceOpen === 'boolean' ? forceOpen : menu.classList.contains('hidden');
-  menu.classList.toggle('hidden', !abrir);
-  button.setAttribute('aria-expanded', String(abrir));
 }
 
 function seleccionarHerramienta(winId) {
+  toggleAccountPanel(false);
+  if (winId.startsWith('adm-')) {
+    if (!adminAutenticado) { mostrarLogin(); return; }
+    if (!document.getElementById('vista-admin')) { window.location.href = 'dashboard.html'; return; }
+    document.getElementById('vista-cliente').classList.add('hidden');
+    document.getElementById('vista-admin').classList.remove('hidden');
+    irAdmin(winId);
+    return;
+  }
   if (winId === 'cli-catalogo') {
     navegarCatalogo();
     return;
   }
   irCliente(winId);
   document.getElementById('vista-cliente').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function actualizarPanelCuenta() {
+  const autenticado = Boolean(usuarioActivo);
+  document.getElementById('btn-acceso-admin')?.classList.toggle('hidden', autenticado);
+  document.getElementById('btn-cuenta')?.classList.toggle('hidden', !autenticado);
+  const nombre = usuarioActivo?.nombre || 'Cliente Capri';
+  const foto = usuarioActivo?.foto || FOTO_PERFIL_DEFAULT;
+  const photo = document.getElementById('account-photo');
+  const triggerAvatar = document.getElementById('account-trigger-avatar');
+  if (photo) photo.src = foto;
+  if (triggerAvatar) {
+    if (foto !== FOTO_PERFIL_DEFAULT) triggerAvatar.innerHTML = `<img src="${foto}" alt="">`;
+    else triggerAvatar.textContent = nombre.trim().charAt(0).toUpperCase() || 'C';
+  }
+  const triggerName = document.getElementById('account-trigger-name');
+  if (triggerName) triggerName.textContent = nombre.split(' ')[0];
+  const accountName = document.getElementById('account-name');
+  if (accountName) accountName.textContent = nombre;
+  const role = document.getElementById('account-role');
+  if (role) role.textContent = usuarioActivo?.rol === 'ADMIN' ? 'Administrador' : 'Cliente';
+  const mobileBtn = document.getElementById('mobile-account-button');
+  if (mobileBtn) {
+    mobileBtn.querySelector('small').textContent = autenticado ? 'Mi cuenta' : 'Iniciar sesión';
+    mobileBtn.querySelector('span').textContent = autenticado ? '♙' : '♡';
+  }
+  guardarSesionActiva();
+  actualizarIndicadoresSesion();
+}
+
+function actualizarIndicadoresSesion() {
+  const autenticado = Boolean(usuarioActivo);
+  document.querySelectorAll('.session-indicator').forEach(indicator => {
+    indicator.classList.toggle('hidden', !autenticado);
+    const name = indicator.querySelector('[data-session-name]');
+    const roleLabel = indicator.querySelector('[data-session-role]');
+    if (name) name.textContent = usuarioActivo?.nombre || 'Cliente Capri';
+    if (roleLabel) roleLabel.textContent = usuarioActivo?.rol === 'ADMIN' ? 'Administrador' : 'Cliente';
+  });
+  document.querySelectorAll('.session-login-trigger').forEach(button => button.classList.toggle('hidden', autenticado));
+}
+
+function guardarSesionActiva() {
+  if (!usuarioActivo) return;
+  if (apiConectada) {
+    localStorage.removeItem('capri-session');
+    return;
+  }
+  localStorage.setItem('capri-session', JSON.stringify({ nombre: usuarioActivo.nombre, email: usuarioActivo.email || '', rol: usuarioActivo.rol }));
+}
+
+async function restaurarSesion() {
+  let sesion = null;
+  if (apiConectada) {
+    try {
+      const respuesta = await solicitarAPI('session');
+      if (respuesta.authenticated) sesion = respuesta;
+      localStorage.removeItem('capri-session');
+    } catch (error) {
+      console.warn('No se pudo recuperar la sesiÃ³n Capri:', error.message);
+    }
+  } else {
+    try { sesion = JSON.parse(localStorage.getItem('capri-session') || 'null'); }
+    catch (_) { localStorage.removeItem('capri-session'); }
+  }
+  if (!sesion?.rol) return;
+  usuarioActivo = { nombre: sesion.usuario || sesion.nombre || 'Cliente Capri', email: sesion.email || '', rol: sesion.rol, foto: localStorage.getItem('capri-profile-photo') || FOTO_PERFIL_DEFAULT };
+  adminAutenticado = sesion.rol === 'ADMIN';
+  actualizarPanelCuenta();
+  if (adminAutenticado && document.getElementById('vista-admin')) {
+    document.getElementById('vista-cliente')?.classList.add('hidden');
+    document.getElementById('vista-admin').classList.remove('hidden');
+    irAdmin('adm-catalogo');
+  }
+}
+
+function toggleAccountPanel(forceOpen) {
+  const panel = document.getElementById('account-panel');
+  const button = document.getElementById('btn-cuenta');
+  if (!panel) return;
+  const open = typeof forceOpen === 'boolean' ? forceOpen : panel.classList.contains('hidden');
+  panel.classList.toggle('hidden', !open);
+  button?.setAttribute('aria-expanded', String(open));
+}
+
+function abrirConfiguraciones() {
+  document.querySelector('.account-links')?.classList.add('hidden');
+  document.querySelector('.account-settings')?.classList.remove('hidden');
+}
+
+function cerrarConfiguraciones() {
+  document.querySelector('.account-settings')?.classList.add('hidden');
+  document.querySelector('.account-links')?.classList.remove('hidden');
+}
+
+function actualizarFotoPerfil(event) {
+  const file = event.target.files?.[0];
+  if (!file) return;
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 3 * 1024 * 1024) {
+    toast('Elige una foto JPG, PNG o WebP de máximo 3 MB.');
+    event.target.value = '';
+    return;
+  }
+  const reader = new FileReader();
+  reader.onload = () => {
+    usuarioActivo.foto = reader.result;
+    localStorage.setItem('capri-profile-photo', reader.result);
+    actualizarPanelCuenta();
+    toast('Foto de perfil actualizada.');
+  };
+  reader.readAsDataURL(file);
 }
 
 function aplicarTema(tema) {
@@ -174,7 +305,9 @@ async function registrarCliente(event) {
       return;
     }
     event.target.reset();
+    usuarioActivo = { nombre, email, rol: 'CLIENTE', foto: localStorage.getItem('capri-profile-photo') || FOTO_PERFIL_DEFAULT };
     cerrarLogin();
+    actualizarPanelCuenta();
     toast('Cuenta de cliente guardada en MariaDB.');
     return;
   }
@@ -183,8 +316,10 @@ async function registrarCliente(event) {
     return;
   }
   DB.clientes.push({ nombre, email, password });
+  usuarioActivo = { nombre, email, rol: 'CLIENTE', foto: localStorage.getItem('capri-profile-photo') || FOTO_PERFIL_DEFAULT };
   event.target.reset();
   cerrarLogin();
+  actualizarPanelCuenta();
   toast('Cuenta de cliente creada correctamente.');
 }
 
@@ -212,6 +347,11 @@ function navegarCatalogo() {
 }
 
 function navegarInicioSesion() {
+  if (usuarioActivo) {
+    if (document.getElementById('account-panel')) toggleAccountPanel();
+    else window.location.href = window.location.pathname.split('/').includes('pages') ? '../index.html?cuenta=1' : 'index.html?cuenta=1';
+    return;
+  }
   if (document.getElementById('pantalla-login')) {
     mostrarLogin();
     return;
@@ -220,7 +360,26 @@ function navegarInicioSesion() {
 }
 
 function navegarContacto() {
-  document.getElementById('contacto').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  const contacto = document.getElementById('contacto');
+  if (contacto) {
+    contacto.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    return;
+  }
+  window.location.href = window.location.pathname.split('/').includes('pages') ? 'contacto.html' : 'pages/contacto.html';
+}
+
+function enviarFormularioContacto(event) {
+  event.preventDefault();
+  const estado = document.getElementById('contact-form-status');
+  if (!CONTACT_EMAIL) {
+    if (estado) estado.textContent = 'El mensaje no se envió porque todavía falta configurar el correo de destino de Capri.';
+    return;
+  }
+  const form = new FormData(event.currentTarget);
+  const asunto = String(form.get('asunto') || 'Consulta desde Capri');
+  const cuerpo = `Nombre: ${form.get('nombre')}\nCorreo: ${form.get('correo')}\n\n${form.get('mensaje')}`;
+  window.location.href = `mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent(asunto)}&body=${encodeURIComponent(cuerpo)}`;
+  if (estado) estado.textContent = 'Se abrió tu aplicación de correo para enviar el mensaje.';
 }
 
 function abrirCarrito() {
@@ -241,11 +400,22 @@ function cerrarCarritoSiFondo(event) {
 async function verificarAccesoAdmin() {
   const u = document.getElementById('adm-usuario').value.trim();
   const p = document.getElementById('adm-password').value.trim();
+  let sesion;
   if (apiConectada) {
     try {
-      await solicitarAPI('login', { usuario: u, password: p }, 'POST');
+      sesion = await solicitarAPI('login', { usuario: u, password: p }, 'POST');
+      usuarioActivo = { nombre: sesion.usuario || u, rol: sesion.rol || 'ADMIN', foto: localStorage.getItem('capri-profile-photo') || FOTO_PERFIL_DEFAULT };
     } catch (error) {
       toast(error.message);
+      return;
+    }
+    if (sesion.rol === 'CLIENTE') {
+      usuarioActivo = { nombre: sesion.usuario || u, email: sesion.email || u, rol: 'CLIENTE', foto: localStorage.getItem('capri-profile-photo') || FOTO_PERFIL_DEFAULT };
+      adminAutenticado = false;
+      cerrarLogin();
+      actualizarPanelCuenta();
+      irCliente('cli-inicio');
+      toast('Bienvenido, ' + usuarioActivo.nombre + '.');
       return;
     }
     try {
@@ -256,13 +426,19 @@ async function verificarAccesoAdmin() {
     }
     adminAutenticado = true;
     cerrarLogin();
-    document.getElementById('vista-cliente').classList.add('hidden');
-    document.getElementById('vista-admin').classList.remove('hidden');
-    document.getElementById('btn-acceso-admin').classList.add('hidden');
-    document.getElementById('btn-cerrar-admin').classList.remove('hidden');
-    refrescarTodo();
-    irAdmin('adm-catalogo');
+    actualizarPanelCuenta();
+    window.location.href = 'dashboard.html';
     toast('Acceso concedido. Sesión segura con MariaDB.');
+    return;
+  }
+  const cliente = DB.clientes.find(x => x.email === u.toLowerCase() && x.password === p);
+  if (cliente) {
+    usuarioActivo = { nombre: cliente.nombre, email: cliente.email, rol: 'CLIENTE', foto: localStorage.getItem('capri-profile-photo') || FOTO_PERFIL_DEFAULT };
+    adminAutenticado = false;
+    cerrarLogin();
+    actualizarPanelCuenta();
+    irCliente('cli-inicio');
+    toast('Bienvenido, ' + usuarioActivo.nombre + '.');
     return;
   }
   const ok = DB.usuarios.some(x => x.user === u && x.pass === p);
@@ -271,19 +447,23 @@ async function verificarAccesoAdmin() {
     return;
   }
   adminAutenticado = true;
+  usuarioActivo = { nombre: u, rol: 'ADMIN', foto: localStorage.getItem('capri-profile-photo') || FOTO_PERFIL_DEFAULT };
   cerrarLogin();
-  document.getElementById('vista-cliente').classList.add('hidden');
-  document.getElementById('vista-admin').classList.remove('hidden');
-  document.getElementById('btn-acceso-admin').classList.add('hidden');
-  document.getElementById('btn-cerrar-admin').classList.remove('hidden');
-  irAdmin('adm-catalogo');
+  actualizarPanelCuenta();
+  window.location.href = 'dashboard.html';
   toast('Acceso concedido. Bienvenido Admin.');
 }
 
-function cerrarSesionAdmin() {
-  if (apiConectada) solicitarAPI('logout', {}, 'POST').catch(() => {});
+async function cerrarSesionAdmin() {
+  if (apiConectada) await solicitarAPI('logout', {}, 'POST').catch(() => {});
+  toggleAccountPanel(false);
+  cerrarConfiguraciones();
+  usuarioActivo = null;
   adminAutenticado = false;
-  irCliente('cli-catalogo');
+  localStorage.removeItem('capri-session');
+  actualizarPanelCuenta();
+  if (document.getElementById('win-cli-inicio')) irCliente('cli-inicio');
+  else if (document.body.classList.contains('dashboard-page')) window.location.href = 'index.html';
   toast('Sesión de administrador cerrada');
 }
 
@@ -650,6 +830,7 @@ function actualizarCostoOC() {
 }
 
 function calcularTotalOC() {
+  if (!document.getElementById('adm-oc-cantidad')) return;
   const cant = parseInt(document.getElementById('adm-oc-cantidad').value, 10) || 0;
   const costo = parseFloat(document.getElementById('adm-oc-costo').value) || 0;
   const subtotal = cant * costo;
@@ -754,35 +935,41 @@ function refrescarTodo() {
     const d = new Date(); d.setDate(d.getDate() + 3);
     fechaEntregaCliente.value = d.toISOString().split('T')[0];
   }
-  if (!document.getElementById('adm-oc-fecha-emision').value) {
-    document.getElementById('adm-oc-fecha-emision').value = fechaHoy();
-  }
-  if (!document.getElementById('adm-oc-fecha-entrega').value) {
+  const fechaEmisionOC = document.getElementById('adm-oc-fecha-emision');
+  const fechaEntregaOC = document.getElementById('adm-oc-fecha-entrega');
+  if (fechaEmisionOC && !fechaEmisionOC.value) fechaEmisionOC.value = fechaHoy();
+  if (fechaEntregaOC && !fechaEntregaOC.value) {
     const d = new Date(); d.setDate(d.getDate() + 5);
-    document.getElementById('adm-oc-fecha-entrega').value = d.toISOString().split('T')[0];
+    fechaEntregaOC.value = d.toISOString().split('T')[0];
   }
 
   // Selects cliente
   const pedidosPendientes = DB.pedidos.filter(p => !p.facturado);
-  document.getElementById('cli-pedido-facturar').innerHTML = pedidosPendientes.length
+  const selectorPedidoCliente = document.getElementById('cli-pedido-facturar');
+  if (selectorPedidoCliente) selectorPedidoCliente.innerHTML = pedidosPendientes.length
     ? pedidosPendientes.map(p => `<option value="${p.id}">${p.id} — ${p.cliente} ($${p.total.toLocaleString()})</option>`).join('')
     : `<option value="">(No hay pedidos pendientes)</option>`;
 
   // Selects admin
-  document.getElementById('adm-oc-producto').innerHTML = DB.productos.map(p =>
+  const selectorProductoOC = document.getElementById('adm-oc-producto');
+  if (selectorProductoOC) selectorProductoOC.innerHTML = DB.productos.map(p =>
     `<option value="${p.id}">${p.nombre} (Stock: ${p.stock})</option>`
   ).join('');
-  document.getElementById('adm-oc-proveedor').innerHTML = DB.proveedores.map(pr =>
+  const selectorProveedorOC = document.getElementById('adm-oc-proveedor');
+  if (selectorProveedorOC) selectorProveedorOC.innerHTML = DB.proveedores.map(pr =>
     `<option value="${pr.id}">${pr.nombre}</option>`
   ).join('');
-  document.getElementById('adm-prod-proveedor').innerHTML = DB.proveedores.map(pr =>
+  const selectorProveedorProducto = document.getElementById('adm-prod-proveedor');
+  if (selectorProveedorProducto) selectorProveedorProducto.innerHTML = DB.proveedores.map(pr =>
     `<option value="${pr.id}">${pr.nombre}</option>`
   ).join('');
-  document.getElementById('adm-fact-pedido').innerHTML = DB.pedidos.length
+  const selectorPedidoAdmin = document.getElementById('adm-fact-pedido');
+  if (selectorPedidoAdmin) selectorPedidoAdmin.innerHTML = DB.pedidos.length
     ? DB.pedidos.map(p => `<option value="${p.id}">${p.id} — ${p.cliente} (${p.facturado ? 'Facturado' : 'Pendiente'})</option>`).join('')
     : `<option value="">(Sin pedidos)</option>`;
 
   // Tablas de almacenes
+  if (document.getElementById('tabla-pedidos')) {
   document.getElementById('tabla-pedidos').innerHTML = `
     <thead>
       <tr>
@@ -854,9 +1041,11 @@ function refrescarTodo() {
         <td><span class="pill pill-red">${o.estado}</span></td>
       </tr>`).join('') : `<tr><td colspan="13" style="color:var(--muted);">Sin órdenes de compra.</td></tr>`}
     </tbody>`;
+  }
 
   renderCatalogo('cli');
   renderCatalogo('admin');
+  renderInicio();
   actualizarCarritoUI();
   calcularTotalOC();
 }
@@ -864,6 +1053,7 @@ function refrescarTodo() {
 // Inicialización
 async function iniciarAplicacion() {
   aplicarTema(localStorage.getItem('capri-theme') || 'dark');
+  actualizarPanelCuenta();
   document.getElementById('adm-prod-images')?.addEventListener('change', event => {
     const files = Array.from(event.target.files || []);
     const preview = document.getElementById('adm-prod-images-preview');
@@ -876,7 +1066,20 @@ async function iniciarAplicacion() {
     console.info('Capri continúa con el catálogo de demostración:', error.message);
     toast('MariaDB no está conectada; se muestran datos de demostración.');
   }
-  if (document.getElementById('vista-cliente') && document.getElementById('adm-oc-fecha-emision')) {
+  await restaurarSesion();
+  if (document.body.classList.contains('dashboard-page') && !adminAutenticado) {
+    window.location.replace('index.html?login=1');
+    return;
+  }
+  if (document.getElementById('vista-admin')) {
+    if (apiConectada && adminAutenticado) {
+      try {
+        const datosPedidos = await solicitarAPI('pedidos');
+        DB.pedidos = datosPedidos.pedidos;
+      } catch (error) { toast('No se pudieron cargar los pedidos: ' + error.message); }
+    }
+    refrescarTodo();
+  } else if (document.getElementById('vista-cliente')) {
     refrescarTodo();
   } else if (document.getElementById('catalogo-grid-cli')) {
     renderCatalogo('cli');
@@ -885,6 +1088,7 @@ async function iniciarAplicacion() {
     actualizarCarritoUI();
   }
   if (new URLSearchParams(window.location.search).get('login') === '1' && document.getElementById('pantalla-login')) mostrarLogin();
+  if (new URLSearchParams(window.location.search).get('cuenta') === '1' && usuarioActivo) toggleAccountPanel(true);
 }
 
 iniciarAplicacion();
