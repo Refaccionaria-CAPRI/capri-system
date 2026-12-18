@@ -541,7 +541,7 @@ function renderCatalogo(modo = 'cli') {
       const indice = imagenes.length ? ((indiceImagenProducto[p.id] || 0) % imagenes.length) : 0;
       const imagen = imagenes[indice];
       return `
-      <article class="product-card">
+      <article class="product-card ${p.disponible === false ? 'product-card-disabled' : ''}">
         <div class="product-gallery ${imagen ? '' : 'product-gallery-empty'}">
           ${imagen ? `<img src="${escaparHTML(urlImagenProducto(imagen))}" alt="${escaparHTML(p.nombre)}" loading="lazy">` : `<div class="product-image-placeholder"><span>CAPRI</span><small>${escaparHTML(p.categoria)}</small></div>`}
           ${imagenes.length > 1 ? `<button class="gallery-arrow gallery-prev" aria-label="Foto anterior" onclick="cambiarImagenProducto('${escaparHTML(p.id)}',${(indice + imagenes.length - 1) % imagenes.length})">‹</button><button class="gallery-arrow gallery-next" aria-label="Foto siguiente" onclick="cambiarImagenProducto('${escaparHTML(p.id)}',${(indice + 1) % imagenes.length})">›</button><span class="gallery-count">${indice + 1} / ${imagenes.length}</span>` : ''}
@@ -557,7 +557,11 @@ function renderCatalogo(modo = 'cli') {
           <span class="price">$${Number(p.precio || 0).toLocaleString('es-MX')}</span>
           ${esCli
             ? `<div class="product-actions"><button class="btn-whatsapp" onclick="cotizarPorWhatsApp('${escaparHTML(p.id)}')"><span aria-hidden="true">💬</span> Cotizar por WhatsApp</button><button class="btn btn-primary btn-sm" ${p.stock <= 0 ? 'disabled' : ''} onclick="agregarAlCarrito('${escaparHTML(p.id)}')">+ Agregar al carrito</button></div>`
-            : `<span class="pill pill-red">Inventario</span>`}
+            : `<div class="product-admin-actions">
+                <span class="pill ${p.disponible === false ? 'pill-warn' : 'pill-ok'}">${p.disponible === false ? 'Baja' : 'Activo'}</span>
+                <button class="btn btn-outline btn-sm" type="button" onclick="abrirEdicionProductoAdmin('${escaparHTML(p.id)}')">Editar</button>
+                <button class="btn ${p.disponible === false ? 'btn-outline' : 'btn-danger'} btn-sm" type="button" onclick="cambiarDisponibilidadProductoAdmin('${escaparHTML(p.id)}', this)">${p.disponible === false ? 'Reactivar' : 'Dar de baja'}</button>
+              </div>`}
         </div>
       </article>`;
     }).join('');
@@ -572,7 +576,7 @@ function renderTablaInventario() {
     <thead>
       <tr>
         <th>SKU</th><th>Producto</th><th>Categoría</th><th>Marca/Modelo</th>
-        <th>Costo</th><th>Precio</th><th>Margen</th><th>Stock</th><th>Mín.</th><th>Proveedor</th>
+        <th>Costo</th><th>Precio</th><th>Margen</th><th>Stock</th><th>Mín.</th><th>Proveedor</th><th>Estado</th>
       </tr>
     </thead>
     <tbody>
@@ -590,6 +594,7 @@ function renderTablaInventario() {
           <td><span class="pill ${p.stock <= p.stockMin ? 'pill-warn' : 'pill-ok'}">${p.stock}</span></td>
           <td>${p.stockMin || 0}</td>
           <td>${prov ? prov.nombre : '—'}</td>
+          <td><span class="pill ${p.disponible === false ? 'pill-warn' : 'pill-ok'}">${p.disponible === false ? 'Baja' : 'Activo'}</span></td>
         </tr>`;
       }).join('')}
     </tbody>`;
@@ -847,6 +852,98 @@ async function consultarFacturaCliente() {
 }
 
 // ===================== ADMIN: ALTA PRODUCTO =====================
+function abrirEdicionProductoAdmin(id) {
+  const producto = DB.productos.find(p => p.id === id);
+  const modal = document.getElementById('modal-editar-producto');
+  if (!producto || !modal) return;
+
+  document.getElementById('editar-prod-id').value = producto.id;
+  document.getElementById('editar-prod-nombre').value = producto.nombre || '';
+  poblarSelectOpciones(document.getElementById('editar-prod-cat'), DB.categorias);
+  document.getElementById('editar-prod-cat').value = producto.categoria || '';
+  const proveedor = document.getElementById('editar-prod-proveedor');
+  proveedor.innerHTML = `<option value="">Sin proveedor</option>` + DB.proveedores.map(p =>
+    `<option value="${escaparHTML(p.id)}">${escaparHTML(p.nombre)}</option>`
+  ).join('');
+  proveedor.value = producto.proveedorId || '';
+  document.getElementById('editar-prod-marca').value = producto.marca || '';
+  document.getElementById('editar-prod-modelo').value = producto.modelo || '';
+  document.getElementById('editar-prod-carac').value = producto.caracteristicas || '';
+  document.getElementById('editar-prod-costo').value = Number(producto.costo || 0);
+  document.getElementById('editar-prod-precio').value = Number(producto.precio || 0);
+  document.getElementById('editar-prod-stock').value = Number(producto.stock || 0);
+  document.getElementById('editar-prod-stock-min').value = Number(producto.stockMin || 0);
+  modal.showModal();
+}
+
+function cerrarEdicionProductoAdmin() {
+  document.getElementById('modal-editar-producto')?.close();
+}
+
+async function guardarEdicionProductoAdmin(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  if (!form.reportValidity()) return;
+
+  const datos = {
+    id: document.getElementById('editar-prod-id').value,
+    nombre: document.getElementById('editar-prod-nombre').value.trim(),
+    categoria: document.getElementById('editar-prod-cat').value,
+    proveedorId: document.getElementById('editar-prod-proveedor').value,
+    marca: document.getElementById('editar-prod-marca').value.trim(),
+    modelo: document.getElementById('editar-prod-modelo').value.trim(),
+    caracteristicas: document.getElementById('editar-prod-carac').value.trim(),
+    costo: Number(document.getElementById('editar-prod-costo').value),
+    precio: Number(document.getElementById('editar-prod-precio').value),
+    stock: Number(document.getElementById('editar-prod-stock').value),
+    stockMin: Number(document.getElementById('editar-prod-stock-min').value)
+  };
+  const producto = DB.productos.find(p => p.id === datos.id);
+  if (!producto) { toast('No se encontró el producto seleccionado.'); return; }
+
+  try {
+    let actualizado = {...producto, ...datos};
+    if (apiConectada) {
+      const resultado = await solicitarAPI('productos', datos, 'PUT');
+      if (resultado.producto?.id !== datos.id) throw new Error('La API no confirmó la actualización del producto.');
+      actualizado = {...producto, ...resultado.producto, disponible: producto.disponible !== false};
+    }
+    DB.productos = DB.productos.map(p => p.id === datos.id ? actualizado : p);
+    cerrarEdicionProductoAdmin();
+    toast(`Producto ${datos.id} actualizado.`);
+    refrescarTodo();
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
+async function cambiarDisponibilidadProductoAdmin(id, boton) {
+  const producto = DB.productos.find(p => p.id === id);
+  if (!producto) { toast('No se encontró el producto seleccionado.'); return; }
+  const activo = producto.disponible !== false;
+  const accion = activo ? 'dar de baja' : 'reactivar';
+  if (!window.confirm(`¿Deseas ${accion} el producto ${producto.nombre}?`)) return;
+
+  if (boton) boton.disabled = true;
+  try {
+    if (apiConectada) {
+      if (activo) {
+        const resultado = await solicitarAPI('productos', {id}, 'DELETE');
+        if (resultado.disponible !== false) throw new Error('La API no confirmó la baja del producto.');
+      } else {
+        const resultado = await solicitarAPI('productos', {id, disponible: true}, 'PUT');
+        if (resultado.producto?.id !== id) throw new Error('La API no confirmó la reactivación del producto.');
+      }
+    }
+    producto.disponible = !activo;
+    toast(`Producto ${id} ${activo ? 'dado de baja' : 'reactivado'}.`);
+    refrescarTodo();
+  } catch (error) {
+    if (boton) boton.disabled = false;
+    toast(error.message);
+  }
+}
+
 async function altaProductoAdmin() {
   const id = document.getElementById('adm-prod-id').value.trim() || ('P' + String(DB.productos.length + 1).padStart(3, '0'));
   const nombre = document.getElementById('adm-prod-nombre').value.trim();

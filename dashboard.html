@@ -312,6 +312,70 @@
       </div>
     </section>
   </main>
+  <dialog id="modal-editar-producto" class="product-edit-dialog" aria-labelledby="editar-producto-titulo">
+    <form id="form-editar-producto" onsubmit="guardarEdicionProductoAdmin(event)">
+      <div class="section-header">
+        <h2 id="editar-producto-titulo">Editar producto</h2>
+        <button class="btn btn-outline btn-sm" type="button" onclick="cerrarEdicionProductoAdmin()" aria-label="Cerrar">Cerrar</button>
+      </div>
+      <div class="form-group">
+        <label for="editar-prod-id">SKU / ID del producto</label>
+        <input id="editar-prod-id" name="id" type="text" readonly>
+      </div>
+      <div class="form-group">
+        <label for="editar-prod-nombre">Nombre del producto</label>
+        <input id="editar-prod-nombre" name="nombre" type="text" maxlength="80" required>
+      </div>
+      <div class="grid-2">
+        <div class="form-group">
+          <label for="editar-prod-cat">Categoría</label>
+          <select id="editar-prod-cat" name="categoria" required></select>
+        </div>
+        <div class="form-group">
+          <label for="editar-prod-proveedor">Proveedor habitual</label>
+          <select id="editar-prod-proveedor" name="proveedorId"></select>
+        </div>
+      </div>
+      <div class="grid-2">
+        <div class="form-group">
+          <label for="editar-prod-marca">Marca</label>
+          <input id="editar-prod-marca" name="marca" type="text" maxlength="30">
+        </div>
+        <div class="form-group">
+          <label for="editar-prod-modelo">Modelo</label>
+          <input id="editar-prod-modelo" name="modelo" type="text" maxlength="30">
+        </div>
+      </div>
+      <div class="form-group">
+        <label for="editar-prod-carac">Características técnicas</label>
+        <textarea id="editar-prod-carac" name="caracteristicas" rows="3"></textarea>
+      </div>
+      <div class="grid-2">
+        <div class="form-group">
+          <label for="editar-prod-costo">Costo de compra ($)</label>
+          <input id="editar-prod-costo" name="costo" type="number" min="0" step="0.01" required>
+        </div>
+        <div class="form-group">
+          <label for="editar-prod-precio">Precio de venta ($)</label>
+          <input id="editar-prod-precio" name="precio" type="number" min="0" step="0.01" required>
+        </div>
+      </div>
+      <div class="grid-2">
+        <div class="form-group">
+          <label for="editar-prod-stock">Stock</label>
+          <input id="editar-prod-stock" name="stock" type="number" min="0" step="1" required>
+        </div>
+        <div class="form-group">
+          <label for="editar-prod-stock-min">Stock mínimo</label>
+          <input id="editar-prod-stock-min" name="stockMin" type="number" min="0" step="1" required>
+        </div>
+      </div>
+      <div class="product-edit-actions">
+        <button class="btn btn-outline" type="button" onclick="cerrarEdicionProductoAdmin()">Cancelar</button>
+        <button class="btn btn-primary" type="submit">Guardar cambios</button>
+      </div>
+    </form>
+  </dialog>
 </div>
 
 <script src="js/app.js"></script>

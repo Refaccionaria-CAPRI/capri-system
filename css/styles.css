@@ -324,6 +324,17 @@
 
   .hidden { display: none !important; }
 
+  #catalogo-grid-admin .product-admin-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  #catalogo-grid-admin .product-card-disabled { opacity: .78; }
+  .btn-danger { background: var(--red-soft); color: #fca5a5; border: 1px solid var(--red-border); }
+  .btn-danger:hover { background: var(--red); color: white; }
+  .product-edit-dialog { width: min(720px, calc(100% - 24px)); max-height: 90vh; padding: 24px; overflow-y: auto; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
+  .product-edit-dialog::backdrop { background: rgba(0,0,0,.72); backdrop-filter: blur(3px); }
+  .product-edit-dialog .section-header { margin: 0 0 18px; }
+  .product-edit-dialog .section-header h2 { margin: 0; }
+  .product-edit-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; }
+  body.light-mode .product-edit-dialog { background: #fff; color: #18181b; border-color: #d4d4d8; }
+
   /* MODAL DE ACCESO Y REGISTRO */
   .login-screen {
     position: fixed;
