@@ -18,7 +18,35 @@ const DB = {
   metodosPago: ['Transferencia bancaria', 'Tarjeta de crédito', 'Efectivo contra entrega'],
   pedidos: [],
   clientes: [],
-  facturas: [],
+  facturas: [{
+    id: 'FAC-MUESTRA-001',
+    idInterno: 1,
+    fecha: fechaHoy(),
+    pedidoId: 'PED-MUESTRA-001',
+    pedidoIdInterno: 1,
+    rfc: 'CAPR900101ABC',
+    razon: 'Cliente Capri S.A. de C.V.',
+    regimen: '601',
+    cp: '64000',
+    uso: 'G03',
+    formaPago: '03',
+    metodoPago: 'PUE',
+    correo: 'facturacion@clientecapri.mx',
+    subtotal: 1200,
+    iva: 192,
+    total: 1392,
+    estado: 'MUESTRA',
+    cliente: 'Cliente de demostración',
+    esMuestra: true,
+    conceptos: [{
+      codigo: 'P001',
+      descripcion: 'Bomba de agua 1HP',
+      cantidad: 1,
+      precioUnitario: 1200,
+      descuento: 0,
+      importe: 1200
+    }]
+  }],
   ordenesCompra: []
 };
 
@@ -113,6 +141,7 @@ async function cargarDatosMariaDB() {
   DB.metodosPago = catalogos.metodosPago?.length ? catalogos.metodosPago : DB.metodosPago;
   DB.proveedores = catalogos.proveedores?.length ? catalogos.proveedores : (inventario.proveedores || DB.proveedores);
   DB.productos = inventario.productos || DB.productos;
+  DB.facturas = DB.facturas.filter(f => !f.esMuestra);
   apiConectada = true;
   const avisoLogin = document.getElementById('login-hint');
   if (avisoLogin) avisoLogin.textContent = 'Acceso con la base de datos MariaDB.';
@@ -763,6 +792,139 @@ function datosFacturaFormulario(prefijo, pedido) {
   };
 }
 
+function conceptosFacturaDesdePedido(pedido) {
+  return (pedido.items || []).map(item => ({
+    codigo: item.id,
+    descripcion: item.nombre,
+    cantidad: item.cant,
+    precioUnitario: item.precio,
+    descuento: 0,
+    importe: item.cant * item.precio
+  }));
+}
+
+function renderTarjetaFactura(factura) {
+  const estadoClase = factura.esMuestra ? 'pill-warn' : (String(factura.estado || '').toUpperCase() === 'CANCELADA' ? 'pill-red' : 'pill-ok');
+  return `
+    <article class="invoice-result-card">
+      <div class="invoice-result-heading">
+        <div><strong>${escaparHTML(factura.id)}</strong> · Pedido ${escaparHTML(factura.pedidoId)}</div>
+        <span class="pill ${estadoClase}">${factura.esMuestra ? 'Factura de muestra' : escaparHTML(factura.estado || 'PENDIENTE')}</span>
+      </div>
+      <div class="invoice-result-details">
+        <div>Fecha: ${escaparHTML(factura.fecha)} · Cliente: <strong>${escaparHTML(factura.cliente || factura.razon)}</strong></div>
+        <div>RFC: <strong>${escaparHTML(factura.rfc)}</strong> · Razón social: ${escaparHTML(factura.razon)}</div>
+        <div>Subtotal: $${Number(factura.subtotal || 0).toLocaleString('es-MX')} · IVA: $${Number(factura.iva || 0).toLocaleString('es-MX')} · <strong>Total: $${Number(factura.total || 0).toLocaleString('es-MX')}</strong></div>
+      </div>
+      <div class="invoice-result-actions">
+        <button class="btn btn-primary btn-sm" type="button" onclick="descargarFactura('${escaparHTML(factura.id)}')">Descargar factura (PDF)</button>
+      </div>
+    </article>`;
+}
+
+function mostrarFacturaGenerada(factura, prefijo) {
+  const confirmacion = document.getElementById(`${prefijo}-factura-creada`);
+  if (confirmacion) {
+    confirmacion.classList.remove('hidden');
+    confirmacion.innerHTML = `<h3>Factura ${escaparHTML(factura.id)} generada correctamente</h3>${renderTarjetaFactura(factura)}`;
+  }
+
+  if (prefijo === 'cli') {
+    const busqueda = document.getElementById('cli-buscar-factura');
+    if (busqueda) busqueda.value = factura.id;
+    renderResultadoFacturasCliente([factura], document.getElementById('cli-resultado-facturas'));
+  } else {
+    const busqueda = document.getElementById('adm-buscar-criterio');
+    if (busqueda) busqueda.value = factura.id;
+    renderResultadoFacturasAdmin([factura], document.getElementById('adm-buscar-resultado'));
+  }
+}
+
+function descargarFactura(id) {
+  const factura = DB.facturas.find(f => f.id === id);
+  if (!factura) { toast('No se encontró la factura para descargar.'); return; }
+
+  const conceptos = Array.isArray(factura.conceptos) ? factura.conceptos : [];
+  const avisoMuestra = factura.esMuestra
+    ? '<div class="notice"><strong>Factura de demostración; no corresponde a una transacción real.</strong></div>'
+    : '';
+  const filasConceptos = conceptos.length
+    ? conceptos.map(concepto => `
+        <tr>
+          <td>${escaparHTML(concepto.codigo)}</td>
+          <td>${escaparHTML(concepto.descripcion)}</td>
+          <td class="number">${Number(concepto.cantidad || 0)}</td>
+          <td class="number">${formatearMonedaFactura(concepto.precioUnitario)}</td>
+          <td class="number">${formatearMonedaFactura(concepto.descuento)}</td>
+          <td class="number">${formatearMonedaFactura(concepto.importe)}</td>
+        </tr>`).join('')
+    : '<tr><td colspan="6">Sin conceptos disponibles para esta factura.</td></tr>';
+  const pagina = window.open('', '_blank');
+  if (!pagina) { toast('Permite las ventanas emergentes para imprimir o guardar la factura como PDF.'); return; }
+
+  const html = `<!doctype html>
+    <html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>Factura ${escaparHTML(factura.id)} - Capri</title>
+      <style>
+        *{box-sizing:border-box}body{margin:0;padding:24px;color:#18181b;font:14px/1.45 Arial,sans-serif;background:#f4f4f5}
+        main{max-width:900px;margin:20px auto;padding:36px;background:#fff;border:1px solid #e4e4e7}
+        header,.invoice-top,.invoice-columns,.totals{display:flex;justify-content:space-between;gap:24px}
+        header{align-items:flex-start;padding-bottom:22px;border-bottom:2px solid #dc2626}
+        h1{margin:0;color:#991b1b;font-size:26px}h2{margin:0 0 8px;font-size:15px}
+        .brand{font-size:23px;font-weight:800;letter-spacing:.08em}.muted{color:#52525b}
+        .folio{text-align:right}.folio strong{display:block;color:#991b1b;font-size:19px}
+        .notice{margin:20px 0;padding:12px 14px;border:1px solid #f59e0b;background:#fffbeb;color:#78350f}
+        .invoice-columns{margin:22px 0}.invoice-columns section{flex:1}
+        table{width:100%;border-collapse:collapse;margin:22px 0}th,td{padding:9px 8px;border-bottom:1px solid #e4e4e7;text-align:left}
+        th{background:#f4f4f5;font-size:12px;text-transform:uppercase}.number{text-align:right;white-space:nowrap}
+        .totals{justify-content:flex-end}.totals table{width:min(330px,100%);margin:0}
+        .totals td{border:0;padding:5px}.grand-total{color:#991b1b;font-size:17px;font-weight:800}
+        footer{margin-top:30px;padding-top:14px;border-top:1px solid #e4e4e7;color:#52525b;font-size:12px}
+        .print-toolbar{max-width:900px;margin:16px auto;text-align:right}
+        .print-toolbar button{padding:10px 16px;border:0;border-radius:7px;background:#dc2626;color:#fff;font-weight:700;cursor:pointer}
+        @page{size:auto;margin:16mm}
+        @media print{body{padding:0;background:#fff}main{max-width:none;margin:0;padding:0;border:0}.print-toolbar{display:none}}
+      </style>
+    </head><body>
+      <div class="print-toolbar"><button type="button" onclick="window.print()">Imprimir / Guardar como PDF</button></div>
+      <main>
+        <header><div><div class="brand">CAPRI</div><div class="muted">Factura informativa</div></div>
+          <div class="folio"><h1>Factura</h1><strong>${escaparHTML(factura.id)}</strong><span>Fecha: ${escaparHTML(factura.fecha)}</span></div>
+        </header>
+        <div class="notice"><strong>Documento informativo; no es un CFDI timbrado y no tiene validez fiscal.</strong>
+          Este resumen no sustituye el comprobante fiscal emitido por un proveedor autorizado.</div>
+        ${avisoMuestra}
+        <div class="invoice-columns">
+          <section><h2>Datos del cliente</h2><div>${escaparHTML(factura.cliente || factura.razon)}</div>
+            <div>Razón social: ${escaparHTML(factura.razon)}</div><div>RFC: ${escaparHTML(factura.rfc)}</div>
+            <div>Régimen fiscal: ${escaparHTML(factura.regimen)}</div><div>Código postal: ${escaparHTML(factura.cp)}</div>
+          </section>
+          <section><h2>Datos de facturación</h2><div>Pedido: ${escaparHTML(factura.pedidoId)}</div>
+            <div>Uso CFDI: ${escaparHTML(factura.uso)}</div><div>Forma de pago: ${escaparHTML(factura.formaPago)}</div>
+            <div>Método de pago: ${escaparHTML(factura.metodoPago)}</div><div>Correo: ${escaparHTML(factura.correo)}</div>
+          </section>
+        </div>
+        <table><thead><tr><th>SKU</th><th>Descripción</th><th class="number">Cant.</th><th class="number">Precio unit.</th><th class="number">Descuento</th><th class="number">Importe</th></tr></thead>
+          <tbody>${filasConceptos}</tbody></table>
+        <div class="totals"><table>
+          <tr><td>Subtotal</td><td class="number">${formatearMonedaFactura(factura.subtotal)}</td></tr>
+          <tr><td>IVA</td><td class="number">${formatearMonedaFactura(factura.iva)}</td></tr>
+          <tr class="grand-total"><td>Total</td><td class="number">${formatearMonedaFactura(factura.total)}</td></tr>
+        </table></div>
+        <footer>Capri · Representación informativa generada por el sistema. No sustituye una factura CFDI válida.</footer>
+      </main>
+      <script>window.addEventListener('load',()=>{window.focus();window.print();});</script>
+    </body></html>`;
+  pagina.opener = null;
+  pagina.document.open();
+  pagina.document.write(html);
+  pagina.document.close();
+}
+
+function formatearMonedaFactura(valor) {
+  return '$' + Number(valor || 0).toLocaleString('es-MX', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+}
+
 async function elaborarFacturaCliente() {
   const pedidoId = document.getElementById('cli-pedido-facturar').value;
   if (!pedidoId) { toast('No hay pedidos pendientes de facturar.'); return; }
@@ -777,6 +939,7 @@ async function elaborarFacturaCliente() {
       pedido.facturado = true;
       toast(`Factura ${resultado.factura.id} registrada.`);
       await cargarColeccionesAPI();
+      mostrarFacturaGenerada(resultado.factura, 'cli');
       refrescarTodo();
     } catch (error) {
       toast(error.message);
@@ -799,11 +962,14 @@ async function elaborarFacturaCliente() {
     subtotal: pedido.subtotal,
     iva: pedido.iva,
     total: pedido.total,
-    estado: 'Timbrada'
+    estado: 'Timbrada',
+    cliente: pedido.cliente,
+    conceptos: conceptosFacturaDesdePedido(pedido)
   };
   pedido.facturado = true;
   DB.facturas.push(factura);
   toast(`Factura ${factura.id} elaborada y timbrada.`);
+  mostrarFacturaGenerada(factura, 'cli');
   refrescarTodo();
 }
 
@@ -813,21 +979,7 @@ function renderResultadoFacturasCliente(encontradas, cont) {
     cont.innerHTML = '<span class="pill pill-warn">Sin resultados</span> No se encontraron facturas.';
     return;
   }
-  cont.innerHTML = encontradas.map(f => `
-    <div style="background:var(--surface-2);padding:12px;border-radius:10px;border:1px solid var(--border);margin-bottom:10px;">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-        <strong style="color:#f87171;">${escaparHTML(f.id)}</strong>
-        <span class="pill pill-ok">${escaparHTML(f.estado)}</span>
-      </div>
-      <div style="font-size:0.84rem;color:var(--muted);line-height:1.5;">
-        <div>Pedido: <strong>${escaparHTML(f.pedidoId)}</strong> · Fecha: ${escaparHTML(f.fecha)}</div>
-        <div>RFC: <strong>${escaparHTML(f.rfc)}</strong> · Razón: ${escaparHTML(f.razon)}</div>
-        <div>Régimen: ${escaparHTML(f.regimen)} · CP: ${escaparHTML(f.cp)}</div>
-        <div>Uso CFDI: ${escaparHTML(f.uso)} · Forma pago: ${escaparHTML(f.formaPago)}</div>
-        <div>Subtotal: $${Number(f.subtotal || 0).toLocaleString()} · IVA: $${Number(f.iva || 0).toLocaleString()} · <strong style="color:#f87171;">Total: $${Number(f.total || 0).toLocaleString()}</strong></div>
-      </div>
-    </div>
-  `).join('');
+  cont.innerHTML = encontradas.map(renderTarjetaFactura).join('');
 }
 
 async function consultarFacturaCliente() {
@@ -1107,6 +1259,7 @@ async function elaborarFacturaAdmin() {
       pedido.facturado = true;
       toast(`Factura ${resultado.factura.id} registrada por Admin.`);
       await cargarColeccionesAPI();
+      mostrarFacturaGenerada(resultado.factura, 'adm');
       refrescarTodo();
     } catch (error) {
       toast(error.message);
@@ -1129,11 +1282,14 @@ async function elaborarFacturaAdmin() {
     subtotal: pedido.subtotal,
     iva: pedido.iva,
     total: pedido.total,
-    estado: 'Timbrada'
+    estado: 'Timbrada',
+    cliente: pedido.cliente,
+    conceptos: conceptosFacturaDesdePedido(pedido)
   };
   pedido.facturado = true;
   DB.facturas.push(factura);
   toast(`Factura ${factura.id} elaborada por Admin.`);
+  mostrarFacturaGenerada(factura, 'adm');
   refrescarTodo();
 }
 
@@ -1143,12 +1299,7 @@ function renderResultadoFacturasAdmin(encontradas, cont) {
     cont.innerHTML = '<span class="pill pill-warn">Sin resultados</span>';
     return;
   }
-  cont.innerHTML = encontradas.map(f => `
-    <div style="margin-bottom:10px;padding-bottom:8px;border-bottom:1px solid var(--border);">
-      <strong style="color:#f87171;">${escaparHTML(f.id)}</strong> · Pedido ${escaparHTML(f.pedidoId)} · RFC ${escaparHTML(f.rfc)} · ${escaparHTML(f.razon)}
-      <div style="font-size:0.8rem;color:var(--muted);">Subtotal $${Number(f.subtotal || 0).toLocaleString()} · IVA $${Number(f.iva || 0).toLocaleString()} · <strong style="color:#f87171;">Total $${Number(f.total || 0).toLocaleString()}</strong> · ${escaparHTML(f.estado)}</div>
-    </div>
-  `).join('');
+  cont.innerHTML = encontradas.map(renderTarjetaFactura).join('');
 }
 
 async function consultarFacturaAdmin() {
@@ -1266,7 +1417,7 @@ function refrescarTodo() {
       <thead>
         <tr>
           <th>ID Factura</th><th>Fecha</th><th>Pedido</th><th>RFC</th><th>Razón Social</th>
-          <th>Régimen</th><th>Uso CFDI</th><th>Forma pago</th><th>Subtotal</th><th>IVA</th><th>Total</th><th>Estado</th>
+          <th>Régimen</th><th>Uso CFDI</th><th>Forma pago</th><th>Subtotal</th><th>IVA</th><th>Total</th><th>Estado</th><th>Acciones</th>
         </tr>
       </thead>
       <tbody>${DB.facturas.length ? DB.facturas.map(f => `
@@ -1283,7 +1434,8 @@ function refrescarTodo() {
           <td>$${Number(f.iva || 0).toLocaleString()}</td>
           <td>$${Number(f.total || 0).toLocaleString()}</td>
           <td><span class="pill pill-ok">${escaparHTML(f.estado)}</span></td>
-        </tr>`).join('') : `<tr><td colspan="12" style="color:var(--muted);">Sin facturas emitidas.</td></tr>`}
+          <td><button class="btn btn-primary btn-sm" type="button" onclick="descargarFactura('${escaparHTML(f.id)}')">Descargar PDF</button></td>
+        </tr>`).join('') : `<tr><td colspan="13" style="color:var(--muted);">Sin facturas emitidas.</td></tr>`}
       </tbody>`;
   }
 
@@ -1363,6 +1515,21 @@ async function iniciarAplicacion() {
     actualizarCarritoUI();
   } else {
     actualizarCarritoUI();
+  }
+  if (!apiConectada) {
+    const facturaMuestra = DB.facturas.find(f => f.esMuestra);
+    if (facturaMuestra) {
+      const busquedaCliente = document.getElementById('cli-buscar-factura');
+      if (busquedaCliente) {
+        busquedaCliente.value = facturaMuestra.id;
+        renderResultadoFacturasCliente([facturaMuestra], document.getElementById('cli-resultado-facturas'));
+      }
+      const busquedaAdmin = document.getElementById('adm-buscar-criterio');
+      if (busquedaAdmin) {
+        busquedaAdmin.value = facturaMuestra.id;
+        renderResultadoFacturasAdmin([facturaMuestra], document.getElementById('adm-buscar-resultado'));
+      }
+    }
   }
   if (new URLSearchParams(window.location.search).get('login') === '1' && document.getElementById('pantalla-login')) mostrarLogin();
   if (new URLSearchParams(window.location.search).get('cuenta') === '1' && usuarioActivo) toggleAccountPanel(true);

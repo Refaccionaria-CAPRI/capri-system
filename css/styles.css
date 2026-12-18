@@ -334,6 +334,16 @@
   .product-edit-dialog .section-header h2 { margin: 0; }
   .product-edit-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; }
   body.light-mode .product-edit-dialog { background: #fff; color: #18181b; border-color: #d4d4d8; }
+  .invoice-created-result { margin-top: 18px; padding: 16px; border: 1px solid var(--red-border); border-radius: 12px; background: var(--surface-2); }
+  .invoice-created-result h3 { margin: 0 0 12px; color: #86efac; font-size: 1rem; }
+  .invoice-result-card { margin-bottom: 12px; padding: 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); }
+  .invoice-result-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+  .invoice-result-heading strong { color: #f87171; }
+  .invoice-result-details { color: var(--muted); font-size: .84rem; line-height: 1.65; }
+  .invoice-result-details strong { color: var(--text); }
+  .invoice-result-actions { display: flex; justify-content: flex-end; margin-top: 12px; }
+  body.light-mode .invoice-created-result, body.light-mode .invoice-result-card { background: #fff; }
+  body.light-mode .invoice-result-details strong { color: #27272a; }
 
   /* MODAL DE ACCESO Y REGISTRO */
   .login-screen {

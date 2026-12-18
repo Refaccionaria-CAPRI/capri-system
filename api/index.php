@@ -100,6 +100,50 @@ function mapFactura(array $f): array
     ];
 }
 
+function agregarConceptosFacturas(PDO $pdo, array $facturas): array
+{
+    $pedidoIds = array_values(array_unique(array_filter(
+        array_map(static fn(array $f): int => (int)($f['pedidoIdInterno'] ?? 0), $facturas),
+        static fn(int $id): bool => $id > 0
+    )));
+    if (!$pedidoIds) {
+        foreach ($facturas as &$factura) $factura['conceptos'] = [];
+        unset($factura);
+        return $facturas;
+    }
+
+    $placeholders = implode(',', array_fill(0, count($pedidoIds), '?'));
+    $stmt = $pdo->prepare(
+        "SELECT dp.ID_PEDIDO, dp.ID_PRODUCTO, p.NOMBRE_PRODUCTO,
+                dp.CANTIDAD, dp.PRECIO_UNITARIO, dp.DESCUENTO
+         FROM DETALLE_PEDIDO dp
+         JOIN PRODUCTO p ON p.ID_PRODUCTO = dp.ID_PRODUCTO
+         WHERE dp.ID_PEDIDO IN ($placeholders)
+         ORDER BY dp.ID_PEDIDO, dp.ID_DETALLE_PEDIDO"
+    );
+    $stmt->execute($pedidoIds);
+    $conceptosPorPedido = [];
+    foreach ($stmt->fetchAll() as $row) {
+        $cantidad = (int)$row['CANTIDAD'];
+        $precio = (float)$row['PRECIO_UNITARIO'];
+        $descuento = (float)$row['DESCUENTO'];
+        $conceptosPorPedido[(int)$row['ID_PEDIDO']][] = [
+            'codigo' => $row['ID_PRODUCTO'],
+            'descripcion' => $row['NOMBRE_PRODUCTO'],
+            'cantidad' => $cantidad,
+            'precioUnitario' => $precio,
+            'descuento' => $descuento,
+            'importe' => $cantidad * $precio - $descuento,
+        ];
+    }
+
+    foreach ($facturas as &$factura) {
+        $factura['conceptos'] = $conceptosPorPedido[(int)$factura['pedidoIdInterno']] ?? [];
+    }
+    unset($factura);
+    return $facturas;
+}
+
 function mapOC(array $o): array
 {
     return [
@@ -537,7 +581,8 @@ try {
         $sql .= ' ORDER BY f.ID_FACTURA DESC';
         $stmt = $pdo->prepare($sql);
         $stmt->execute($params);
-        responder(200, ['facturas' => array_map('mapFactura', $stmt->fetchAll())]);
+        $facturas = array_map('mapFactura', $stmt->fetchAll());
+        responder(200, ['facturas' => agregarConceptosFacturas($pdo, $facturas)]);
     }
 
     if ($method === 'POST' && $route === 'facturas') {
@@ -611,7 +656,8 @@ try {
                  WHERE f.ID_FACTURA = ? LIMIT 1"
             );
             $stmt->execute([$facturaId]);
-            $factura = $stmt->fetch();
+            $factura = mapFactura($stmt->fetch());
+            $factura = agregarConceptosFacturas($pdo, [$factura])[0];
             $pdo->commit();
         } catch (Throwable $e) {
             if ($pdo->inTransaction()) $pdo->rollBack();
@@ -620,7 +666,7 @@ try {
             }
             throw $e;
         }
-        responder(201, ['factura' => mapFactura($factura)]);
+        responder(201, ['factura' => $factura]);
     }
     // ---------- ORDENES DE COMPRA ----------
     if ($method === 'GET' && $route === 'ordenes-compra') {
