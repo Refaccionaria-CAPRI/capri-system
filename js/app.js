@@ -803,13 +803,17 @@ function conceptosFacturaDesdePedido(pedido) {
   }));
 }
 
-function renderTarjetaFactura(factura) {
-  const estadoClase = factura.esMuestra ? 'pill-warn' : (String(factura.estado || '').toUpperCase() === 'CANCELADA' ? 'pill-red' : 'pill-ok');
+function renderTarjetaFactura(factura, esAdmin = false) {
+  const estado = String(factura.estado || 'PENDIENTE').toUpperCase();
+  const estadoClase = estado === 'CANCELADA' ? 'pill-red' : (factura.esMuestra ? 'pill-warn' : 'pill-ok');
+  const etiquetaEstado = factura.esMuestra
+    ? `Factura de muestra${estado === 'CANCELADA' ? ' · CANCELADA' : ''}`
+    : estado;
   return `
     <article class="invoice-result-card">
       <div class="invoice-result-heading">
         <div><strong>${escaparHTML(factura.id)}</strong> · Pedido ${escaparHTML(factura.pedidoId)}</div>
-        <span class="pill ${estadoClase}">${factura.esMuestra ? 'Factura de muestra' : escaparHTML(factura.estado || 'PENDIENTE')}</span>
+        <span class="pill ${estadoClase}">${escaparHTML(etiquetaEstado)}</span>
       </div>
       <div class="invoice-result-details">
         <div>Fecha: ${escaparHTML(factura.fecha)} · Cliente: <strong>${escaparHTML(factura.cliente || factura.razon)}</strong></div>
@@ -818,6 +822,7 @@ function renderTarjetaFactura(factura) {
       </div>
       <div class="invoice-result-actions">
         <button class="btn btn-primary btn-sm" type="button" onclick="descargarFactura('${escaparHTML(factura.id)}')">Descargar factura (PDF)</button>
+        ${esAdmin && estado !== 'CANCELADA' ? `<button class="btn btn-danger btn-sm" type="button" onclick="cancelarFacturaAdmin('${escaparHTML(factura.id)}', this)">Cancelar factura</button>` : ''}
       </div>
     </article>`;
 }
@@ -826,7 +831,7 @@ function mostrarFacturaGenerada(factura, prefijo) {
   const confirmacion = document.getElementById(`${prefijo}-factura-creada`);
   if (confirmacion) {
     confirmacion.classList.remove('hidden');
-    confirmacion.innerHTML = `<h3>Factura ${escaparHTML(factura.id)} generada correctamente</h3>${renderTarjetaFactura(factura)}`;
+    confirmacion.innerHTML = `<h3>Factura ${escaparHTML(factura.id)} generada correctamente</h3>${renderTarjetaFactura(factura, prefijo === 'adm')}`;
   }
 
   if (prefijo === 'cli') {
@@ -845,6 +850,9 @@ function descargarFactura(id) {
   if (!factura) { toast('No se encontró la factura para descargar.'); return; }
 
   const conceptos = Array.isArray(factura.conceptos) ? factura.conceptos : [];
+  const avisoCancelada = String(factura.estado || '').toUpperCase() === 'CANCELADA'
+    ? '<div class="notice notice-cancelled"><strong>FACTURA CANCELADA</strong></div>'
+    : '';
   const avisoMuestra = factura.esMuestra
     ? '<div class="notice"><strong>Factura de demostración; no corresponde a una transacción real.</strong></div>'
     : '';
@@ -874,6 +882,7 @@ function descargarFactura(id) {
         .brand{font-size:23px;font-weight:800;letter-spacing:.08em}.muted{color:#52525b}
         .folio{text-align:right}.folio strong{display:block;color:#991b1b;font-size:19px}
         .notice{margin:20px 0;padding:12px 14px;border:1px solid #f59e0b;background:#fffbeb;color:#78350f}
+        .notice-cancelled{border-color:#dc2626;background:#fef2f2;color:#991b1b}
         .invoice-columns{margin:22px 0}.invoice-columns section{flex:1}
         table{width:100%;border-collapse:collapse;margin:22px 0}th,td{padding:9px 8px;border-bottom:1px solid #e4e4e7;text-align:left}
         th{background:#f4f4f5;font-size:12px;text-transform:uppercase}.number{text-align:right;white-space:nowrap}
@@ -893,6 +902,7 @@ function descargarFactura(id) {
         </header>
         <div class="notice"><strong>Documento informativo; no es un CFDI timbrado y no tiene validez fiscal.</strong>
           Este resumen no sustituye el comprobante fiscal emitido por un proveedor autorizado.</div>
+        ${avisoCancelada}
         ${avisoMuestra}
         <div class="invoice-columns">
           <section><h2>Datos del cliente</h2><div>${escaparHTML(factura.cliente || factura.razon)}</div>
@@ -979,7 +989,7 @@ function renderResultadoFacturasCliente(encontradas, cont) {
     cont.innerHTML = '<span class="pill pill-warn">Sin resultados</span> No se encontraron facturas.';
     return;
   }
-  cont.innerHTML = encontradas.map(renderTarjetaFactura).join('');
+  cont.innerHTML = encontradas.map(factura => renderTarjetaFactura(factura)).join('');
 }
 
 async function consultarFacturaCliente() {
@@ -1299,7 +1309,47 @@ function renderResultadoFacturasAdmin(encontradas, cont) {
     cont.innerHTML = '<span class="pill pill-warn">Sin resultados</span>';
     return;
   }
-  cont.innerHTML = encontradas.map(renderTarjetaFactura).join('');
+  cont.innerHTML = encontradas.map(factura => renderTarjetaFactura(factura, true)).join('');
+}
+
+async function cancelarFacturaAdmin(id, boton) {
+  const factura = DB.facturas.find(f => f.id === id);
+  if (!factura) { toast('No se encontró la factura seleccionada.'); return; }
+  if (String(factura.estado || '').toUpperCase() === 'CANCELADA') {
+    toast('La factura ya está cancelada.');
+    return;
+  }
+  if (!window.confirm(`¿Cancelar la factura ${id}? Se conservará en el historial y el pedido asociado seguirá marcado como facturado.`)) return;
+
+  if (boton) boton.disabled = true;
+  try {
+    if (apiConectada) {
+      const resultado = await solicitarAPI('facturas', {id}, 'PATCH');
+      if (resultado.id !== id || resultado.estado !== 'CANCELADA') {
+        throw new Error('La API no confirmó la cancelación de la factura.');
+      }
+    }
+
+    factura.estado = 'CANCELADA';
+    const q = (document.getElementById('adm-buscar-criterio')?.value || '').trim().toLowerCase();
+    const estadoFiltro = (document.getElementById('adm-buscar-estado')?.value || '').toUpperCase();
+    const encontradas = DB.facturas.filter(f => {
+      const matchQ = [f.rfc, f.pedidoId, f.id, f.razon]
+        .some(valor => String(valor || '').toLowerCase().includes(q));
+      const matchEstado = !estadoFiltro || String(f.estado || '').toUpperCase() === estadoFiltro;
+      return matchQ && matchEstado;
+    });
+    renderResultadoFacturasAdmin(encontradas, document.getElementById('adm-buscar-resultado'));
+    const confirmacion = document.getElementById('adm-factura-creada');
+    if (confirmacion && confirmacion.textContent.includes(id)) {
+      confirmacion.innerHTML = `<h3>Factura ${escaparHTML(id)} cancelada</h3>${renderTarjetaFactura(factura, true)}`;
+    }
+    refrescarTodo();
+    toast(`Factura ${id} cancelada y conservada en el historial.`);
+  } catch (error) {
+    if (boton) boton.disabled = false;
+    toast(error.message);
+  }
 }
 
 async function consultarFacturaAdmin() {
@@ -1433,8 +1483,11 @@ function refrescarTodo() {
           <td>$${Number(f.subtotal || 0).toLocaleString()}</td>
           <td>$${Number(f.iva || 0).toLocaleString()}</td>
           <td>$${Number(f.total || 0).toLocaleString()}</td>
-          <td><span class="pill pill-ok">${escaparHTML(f.estado)}</span></td>
-          <td><button class="btn btn-primary btn-sm" type="button" onclick="descargarFactura('${escaparHTML(f.id)}')">Descargar PDF</button></td>
+          <td><span class="pill ${String(f.estado || '').toUpperCase() === 'CANCELADA' ? 'pill-red' : (f.esMuestra ? 'pill-warn' : 'pill-ok')}">${f.esMuestra ? `Muestra${String(f.estado || '').toUpperCase() === 'CANCELADA' ? ' · Cancelada' : ''}` : escaparHTML(f.estado)}</span></td>
+          <td>
+            <button class="btn btn-primary btn-sm" type="button" onclick="descargarFactura('${escaparHTML(f.id)}')">Descargar PDF</button>
+            ${String(f.estado || '').toUpperCase() !== 'CANCELADA' ? `<button class="btn btn-danger btn-sm" type="button" onclick="cancelarFacturaAdmin('${escaparHTML(f.id)}', this)">Cancelar</button>` : ''}
+          </td>
         </tr>`).join('') : `<tr><td colspan="13" style="color:var(--muted);">Sin facturas emitidas.</td></tr>`}
       </tbody>`;
   }

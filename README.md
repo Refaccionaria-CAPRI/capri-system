@@ -62,6 +62,7 @@ Todas las rutas se consultan como `api/index.php?ruta=...` y devuelven JSON. Las
 | `pedidos` | POST | público | Registrar pedido, validar stock y descontar existencias. |
 | `facturas` | GET | autenticado | Todas (admin) o solo las del cliente; filtros `q` y `estado`. |
 | `facturas` | POST | autenticado | Registro interno de factura y marcado del pedido como `FACTURADO`. |
+| `facturas` | PATCH | admin | Cancela una factura y conserva el registro en el historial. |
 | `ordenes-compra` | GET / POST / PUT / PATCH | admin | Consulta, alta y cambio de estado de órdenes. |
 
 Notas sobre el alcance actual:

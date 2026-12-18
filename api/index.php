@@ -668,6 +668,24 @@ try {
         }
         responder(201, ['factura' => $factura]);
     }
+
+    if ($method === 'PATCH' && $route === 'facturas') {
+        usuarioAdminRequerido($pdo);
+        $input = obtenerJson();
+        $folio = trim((string)($input['id'] ?? $_GET['id'] ?? ''));
+        $facturaId = idDesdeFolio($folio, 'FAC-');
+        if (!$facturaId) responder(422, ['error' => 'Folio de factura no válido.']);
+
+        $update = $pdo->prepare("UPDATE FACTURA SET ESTADO_FACTURA = 'CANCELADA' WHERE ID_FACTURA = ? AND ESTADO_FACTURA <> 'CANCELADA'");
+        $update->execute([$facturaId]);
+        if ($update->rowCount() < 1) {
+            $exists = $pdo->prepare('SELECT 1 FROM FACTURA WHERE ID_FACTURA = ? LIMIT 1');
+            $exists->execute([$facturaId]);
+            if (!$exists->fetch()) responder(404, ['error' => 'La factura no existe.']);
+        }
+        responder(200, ['ok' => true, 'id' => folioFactura($facturaId), 'estado' => 'CANCELADA']);
+    }
+
     // ---------- ORDENES DE COMPRA ----------
     if ($method === 'GET' && $route === 'ordenes-compra') {
         usuarioAdminRequerido($pdo);
