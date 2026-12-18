@@ -1413,7 +1413,7 @@ function refrescarTodo() {
   const pedidosPendientes = DB.pedidos.filter(p => !p.facturado);
   const selectorPedidoCliente = document.getElementById('cli-pedido-facturar');
   if (selectorPedidoCliente) selectorPedidoCliente.innerHTML = pedidosPendientes.length
-    ? pedidosPendientes.map(p => `<option value="${p.id}">${p.id} — ${p.cliente} ($${p.total.toLocaleString()})</option>`).join('')
+    ? pedidosPendientes.map(p => `<option value="${escaparHTML(p.id)}">${escaparHTML(p.id)} — ${escaparHTML(p.cliente)} ($${p.total.toLocaleString()})</option>`).join('')
     : `<option value="">(No hay pedidos pendientes)</option>`;
 
   // Selects admin
@@ -1431,7 +1431,7 @@ function refrescarTodo() {
   ).join('');
   const selectorPedidoAdmin = document.getElementById('adm-fact-pedido');
   if (selectorPedidoAdmin) selectorPedidoAdmin.innerHTML = DB.pedidos.length
-    ? DB.pedidos.map(p => `<option value="${p.id}">${p.id} — ${p.cliente} (${p.facturado ? 'Facturado' : 'Pendiente'})</option>`).join('')
+    ? DB.pedidos.map(p => `<option value="${escaparHTML(p.id)}">${escaparHTML(p.id)} — ${escaparHTML(p.cliente)} (${p.facturado ? 'Facturado' : 'Pendiente'})</option>`).join('')
     : `<option value="">(Sin pedidos)</option>`;
 
   // Tablas de almacenes (cada tabla se renderiza de forma independiente)
