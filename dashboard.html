@@ -14,14 +14,22 @@
   <a class="dashboard-visit" href="index.html" target="_blank" rel="noopener noreferrer"><span aria-hidden="true">↗</span> Visitar página</a>
 </div>
     <div class="sub-nav-title">Procesos del Administrador</div>
-    <button id="btn-adm-catalogo" class="active" onclick="irAdmin('adm-catalogo')">📦 Catálogo e Inventario</button>
-    <button id="btn-adm-alta" onclick="irAdmin('adm-alta')">➕ Dar de Alta Producto</button>
-    <button id="btn-adm-pedidos" onclick="irAdmin('adm-pedidos')">📋 Gestión de Pedidos</button>
-    <button id="btn-adm-oc" onclick="irAdmin('adm-oc')">🧾 Elaborar Orden de Compra</button>
-    <button id="btn-adm-historico-oc" onclick="irAdmin('adm-historico-oc')">🗂️ Histórico de Órdenes</button>
-    <button id="btn-adm-factura" onclick="irAdmin('adm-factura')">📄 Elaborar Factura</button>
-    <button id="btn-adm-consulta" onclick="irAdmin('adm-consulta')">🔎 Consulta de Factura</button>
-    <button id="btn-adm-almacenes" onclick="irAdmin('adm-almacenes')">🗄️ Almacenes del Sistema</button>
+  <details class="admin-nav-group" open>
+    <summary>📦 Inventario</summary>
+    <button id="btn-adm-catalogo" class="active" aria-current="page" onclick="irAdmin('adm-catalogo')">Catálogo e Inventario</button>
+    <button id="btn-adm-alta" onclick="irAdmin('adm-alta')">Dar de Alta Producto</button>
+  </details>
+  <details class="admin-nav-group">
+    <summary>🛒 Pedidos y Facturación</summary>
+    <button id="btn-adm-pedidos" onclick="irAdmin('adm-pedidos')">Gestión de Pedidos</button>
+    <button id="btn-adm-factura" onclick="irAdmin('adm-factura')">Elaborar Factura</button>
+    <button id="btn-adm-consulta" onclick="irAdmin('adm-consulta')">Consulta e Historial de Facturas</button>
+  </details>
+  <details class="admin-nav-group">
+    <summary>🧾 Compras</summary>
+    <button id="btn-adm-oc" onclick="irAdmin('adm-oc')">Elaborar Orden de Compra</button>
+    <button id="btn-adm-historico-oc" onclick="irAdmin('adm-historico-oc')">Histórico de Órdenes</button>
+  </details>
     <div class="dashboard-sidebar-profile">
       <img id="account-photo" alt="Foto de perfil">
       <div class="dashboard-profile-copy"><strong id="account-name">Administrador</strong><small id="account-role">Administrador</small></div>
@@ -315,42 +323,36 @@
       </div>
     </section>
 
-    <!-- Consulta factura admin -->
+    <!-- Consulta e historial de facturas -->
     <section id="win-adm-consulta" class="win-admin hidden">
       <div class="section-header">
-        <h2>Consulta de Factura (Admin)</h2>
-        <span class="process-pill">Búsqueda avanzada en almacén de facturas</span>
+        <h2>Consulta e Historial de Facturas</h2>
+        <span class="process-pill">Busca, revisa y descarga facturas</span>
       </div>
-      <div class="window-panel" style="max-width:760px;">
-        <h3>Buscar en Almacén de Facturas</h3>
+      <div class="window-panel">
+        <h3>Buscar en el historial</h3>
         <div class="grid-2">
           <div class="form-group">
-            <label>RFC, ID de pedido, ID de factura o razón social</label>
-            <input type="text" id="adm-buscar-criterio" value="CAPR900101ABC">
+            <label for="adm-buscar-criterio">RFC, pedido, factura o razón social</label>
+            <input type="search" id="adm-buscar-criterio" placeholder="Ej. FAC-001 o RFC del cliente">
           </div>
           <div class="form-group">
-            <label>Filtrar por estado</label>
+            <label for="adm-buscar-estado">Estado</label>
             <select id="adm-buscar-estado">
-              <option value="">Todas</option>
-              <option value="Timbrada">Timbrada</option>
-              <option value="Cancelada">Cancelada</option>
+              <option value="">Todos los estados</option>
+              <option value="TIMBRADA">Timbrada</option>
+              <option value="CANCELADA">Cancelada</option>
             </select>
           </div>
         </div>
-        <button class="btn btn-primary" onclick="consultarFacturaAdmin()">Buscar Factura</button>
-        <div id="adm-buscar-resultado" style="background:var(--surface-2);padding:14px;border-radius:10px;border:1px solid var(--border);min-height:70px;font-size:0.88rem;margin-top:16px;">Sin consulta.</div>
-      </div>
-    </section>
-
-    <!-- Almacenes -->
-    <section id="win-adm-almacenes" class="win-admin hidden">
-      <div class="section-header">
-        <h2>Almacenes del Sistema</h2>
-        <span class="process-pill">Facturas</span>
-      </div>
-      <div class="window-panel" style="margin-bottom:20px;">
-        <h3>Almacén de Facturas</h3>
-        <div style="overflow-x:auto;"><table class="data-table" id="tabla-facturas"></table></div>
+        <div class="invoice-history-actions">
+          <button class="btn btn-primary" type="button" onclick="consultarFacturaAdmin()">Buscar Facturas</button>
+          <button class="btn btn-outline" type="button" onclick="limpiarConsultaFacturaAdmin()">Limpiar filtros</button>
+        </div>
+        <p id="adm-buscar-resultado" class="invoice-history-summary" role="status" aria-live="polite">Cargando facturas...</p>
+        <div class="invoice-history-table-wrap">
+          <table class="data-table" id="tabla-facturas"></table>
+        </div>
       </div>
     </section>
   </main>

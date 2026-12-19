@@ -70,7 +70,7 @@ Todas las rutas se consultan como `api/index.php?ruta=...` y devuelven JSON. Las
 
 Notas sobre el alcance actual:
 
-- Las facturas se registran con `ESTADO_FACTURA = 'TIMBRADA'` como control interno; **no hay timbrado CFDI real ni integración con PAC**. Los campos fiscales se validan (RFC, CP, régimen, uso y forma de pago) y se reutilizan en `DATOS_FISCALES`.
+- La consulta y el historial de facturas están unificados en el panel administrativo, con búsqueda por RFC, pedido, factura o razón social, filtro de estado y acciones de descarga/cancelación. Las facturas se registran con `ESTADO_FACTURA = 'TIMBRADA'` como control interno; **no hay timbrado CFDI real ni integración con PAC**. Los campos fiscales se validan (RFC, CP, régimen, uso y forma de pago) y se reutilizan en `DATOS_FISCALES`.
 - Un pedido solo puede tener una factura activa. Al cancelar la factura se conserva en el historial, el pedido vuelve a `CONFIRMADO` y puede emitirse una factura nueva.
 - El administrador puede confirmar, entregar o cancelar pedidos desde **Gestión de Pedidos**. La cancelación no está disponible después de la entrega ni mientras exista una factura activa; al cancelar se reponen las partidas del pedido.
 - Las órdenes de compra admiten varias partidas de producto. El administrador puede consultar el histórico por folio, proveedor, producto, estado y fecha, y descargar cada orden como PDF. Al pasar una orden de `CONFIRMADA` a `RECIBIDA`, se incrementa una sola vez el stock de cada partida. `RECIBIDA` y `CANCELADA` son estados terminales.

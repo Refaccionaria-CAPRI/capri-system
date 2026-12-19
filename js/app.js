@@ -1037,8 +1037,14 @@ function irAdmin(winId) {
   document.querySelectorAll('.win-admin').forEach(el => el.classList.add('hidden'));
   const ventana = document.getElementById('win-' + winId);
   if (ventana) ventana.classList.remove('hidden');
+  const botonActivo = document.getElementById('btn-' + winId);
+  const grupoActivo = botonActivo?.closest('.admin-nav-group');
+  if (grupoActivo) grupoActivo.open = true;
   document.querySelectorAll('#vista-admin .sub-nav button').forEach(b => {
-    b.classList.toggle('active', b.id === 'btn-' + winId);
+    const activo = b.id === 'btn-' + winId;
+    b.classList.toggle('active', activo);
+    if (activo) b.setAttribute('aria-current', 'page');
+    else b.removeAttribute('aria-current');
   });
   if (winId === 'adm-oc') actualizarCostoOC();
   if (winId === 'adm-historico-oc') renderTablaOC();
@@ -1468,7 +1474,6 @@ function mostrarFacturaGenerada(factura, prefijo) {
   } else {
     const busqueda = document.getElementById('adm-buscar-criterio');
     if (busqueda) busqueda.value = factura.id;
-    renderResultadoFacturasAdmin([factura], document.getElementById('adm-buscar-resultado'));
   }
 }
 
@@ -2050,18 +2055,46 @@ async function elaborarFacturaAdmin() {
     await cargarColeccionesAPI();
     mostrarFacturaGenerada(resultado.factura, 'adm');
     refrescarTodo();
+    await consultarFacturaAdmin();
   } catch (error) {
     toast(error.message);
   }
 }
 
-function renderResultadoFacturasAdmin(encontradas, cont) {
-  if (!cont) return;
-  if (!encontradas.length) {
-    cont.innerHTML = '<span class="pill pill-warn">Sin resultados</span>';
-    return;
-  }
-  cont.innerHTML = encontradas.map(factura => renderTarjetaFactura(factura, true)).join('');
+function renderTablaFacturas(facturas = DB.facturas, mensajeVacio = 'No hay facturas que coincidan con los filtros.') {
+  const tabla = document.getElementById('tabla-facturas');
+  if (!tabla) return;
+  const resumen = document.getElementById('adm-buscar-resultado');
+  if (resumen) resumen.textContent = `Mostrando ${facturas.length} ${facturas.length === 1 ? 'factura' : 'facturas'}.`;
+  tabla.innerHTML = `
+    <thead>
+      <tr>
+        <th>ID Factura</th><th>Fecha</th><th>Pedido</th><th>RFC</th><th>Razón Social</th>
+        <th>Régimen</th><th>Uso CFDI</th><th>Forma pago</th><th>Subtotal</th><th>IVA</th><th>Total</th><th>Estado</th><th>Acciones</th>
+      </tr>
+    </thead>
+    <tbody>${facturas.length ? facturas.map(f => `
+      <tr>
+        <td><strong>${escaparHTML(f.id)}</strong></td>
+        <td>${escaparHTML(f.fecha)}</td>
+        <td>${escaparHTML(f.pedidoId)}</td>
+        <td>${escaparHTML(f.rfc)}</td>
+        <td>${escaparHTML(f.razon)}</td>
+        <td>${escaparHTML(f.regimen)}</td>
+        <td>${escaparHTML(f.uso)}</td>
+        <td>${escaparHTML(f.formaPago)}</td>
+        <td>$${Number(f.subtotal || 0).toLocaleString('es-MX')}</td>
+        <td>$${Number(f.iva || 0).toLocaleString('es-MX')}</td>
+        <td>$${Number(f.total || 0).toLocaleString('es-MX')}</td>
+        <td><span class="pill ${String(f.estado || '').toUpperCase() === 'CANCELADA' ? 'pill-red' : (f.esMuestra ? 'pill-warn' : 'pill-ok')}">${f.esMuestra ? `Muestra${String(f.estado || '').toUpperCase() === 'CANCELADA' ? ' · Cancelada' : ''}` : escaparHTML(f.estado)}</span></td>
+        <td>
+          <div class="table-actions">
+            <button class="btn btn-primary btn-sm" type="button" onclick="descargarFactura('${escaparHTML(f.id)}')">Descargar PDF</button>
+            ${String(f.estado || '').toUpperCase() !== 'CANCELADA' ? `<button class="btn btn-danger btn-sm" type="button" onclick="cancelarFacturaAdmin('${escaparHTML(f.id)}', this)">Cancelar</button>` : ''}
+          </div>
+        </td>
+      </tr>`).join('') : `<tr><td colspan="13" class="invoice-history-empty">${escaparHTML(mensajeVacio)}</td></tr>`}
+    </tbody>`;
 }
 
 async function cancelarFacturaAdmin(id, boton) {
@@ -2094,12 +2127,12 @@ async function cancelarFacturaAdmin(id, boton) {
       const matchEstado = !estadoFiltro || String(f.estado || '').toUpperCase() === estadoFiltro;
       return matchQ && matchEstado;
     });
-    renderResultadoFacturasAdmin(encontradas, document.getElementById('adm-buscar-resultado'));
     const confirmacion = document.getElementById('adm-factura-creada');
     if (confirmacion && confirmacion.textContent.includes(id)) {
       confirmacion.innerHTML = `<h3>Factura ${escaparHTML(id)} cancelada</h3>${renderTarjetaFactura(facturaActualizada, true)}`;
     }
     refrescarTodo();
+    renderTablaFacturas(encontradas);
     toast(`Factura ${id} cancelada y conservada en el historial.`);
   } catch (error) {
     if (boton) boton.disabled = false;
@@ -2108,30 +2141,40 @@ async function cancelarFacturaAdmin(id, boton) {
 }
 
 async function consultarFacturaAdmin() {
-  const q = (document.getElementById('adm-buscar-criterio').value || '').trim();
-  const estado = document.getElementById('adm-buscar-estado').value;
+  const q = (document.getElementById('adm-buscar-criterio')?.value || '').trim();
+  const estado = document.getElementById('adm-buscar-estado')?.value || '';
   const cont = document.getElementById('adm-buscar-resultado');
   if (!cont) return;
   if (apiConectada) {
+    cont.textContent = 'Buscando facturas...';
     try {
       const parametros = {};
       if (q) parametros.q = q;
       if (estado) parametros.estado = estado.toUpperCase();
       const resultado = await solicitarAPI('facturas', null, 'GET', parametros);
       DB.facturas = resultado.facturas || [];
-      renderResultadoFacturasAdmin(DB.facturas, cont);
+      renderTablaFacturas(DB.facturas);
     } catch (error) {
-      cont.innerHTML = `<span class="pill pill-warn">Error</span> ${escaparHTML(error.message)}`;
+      renderTablaFacturas([], 'No se pudo consultar el historial de facturas.');
+      cont.textContent = `No se pudo consultar el historial: ${error.message}`;
     }
     return;
   }
-  const busqueda = q.toLowerCase();
   const encontradas = DB.facturas.filter(f => {
-    const matchQ = f.rfc.toLowerCase().includes(busqueda) || f.pedidoId.toLowerCase().includes(busqueda) || f.id.toLowerCase().includes(busqueda) || f.razon.toLowerCase().includes(busqueda);
-    const matchEstado = !estado || f.estado.toLowerCase() === estado.toLowerCase();
+    const matchQ = [f.rfc, f.pedidoId, f.id, f.razon]
+      .some(valor => String(valor || '').toLowerCase().includes(q.toLowerCase()));
+    const matchEstado = !estado || String(f.estado || '').toUpperCase() === estado.toUpperCase();
     return matchQ && matchEstado;
   });
-  renderResultadoFacturasAdmin(encontradas, cont);
+  renderTablaFacturas(encontradas);
+}
+
+function limpiarConsultaFacturaAdmin() {
+  const busqueda = document.getElementById('adm-buscar-criterio');
+  const estado = document.getElementById('adm-buscar-estado');
+  if (busqueda) busqueda.value = '';
+  if (estado) estado.value = '';
+  void consultarFacturaAdmin();
 }
 
 // ===================== REFRESCAR SELECTS Y TABLAS =====================
@@ -2284,36 +2327,7 @@ function refrescarTodo() {
 
   renderTablaPedidos();
 
-  const tablaFacturas = document.getElementById('tabla-facturas');
-  if (tablaFacturas) {
-    tablaFacturas.innerHTML = `
-      <thead>
-        <tr>
-          <th>ID Factura</th><th>Fecha</th><th>Pedido</th><th>RFC</th><th>Razón Social</th>
-          <th>Régimen</th><th>Uso CFDI</th><th>Forma pago</th><th>Subtotal</th><th>IVA</th><th>Total</th><th>Estado</th><th>Acciones</th>
-        </tr>
-      </thead>
-      <tbody>${DB.facturas.length ? DB.facturas.map(f => `
-        <tr>
-          <td><strong>${escaparHTML(f.id)}</strong></td>
-          <td>${escaparHTML(f.fecha)}</td>
-          <td>${escaparHTML(f.pedidoId)}</td>
-          <td>${escaparHTML(f.rfc)}</td>
-          <td>${escaparHTML(f.razon)}</td>
-          <td>${escaparHTML(f.regimen)}</td>
-          <td>${escaparHTML(f.uso)}</td>
-          <td>${escaparHTML(f.formaPago)}</td>
-          <td>$${Number(f.subtotal || 0).toLocaleString()}</td>
-          <td>$${Number(f.iva || 0).toLocaleString()}</td>
-          <td>$${Number(f.total || 0).toLocaleString()}</td>
-          <td><span class="pill ${String(f.estado || '').toUpperCase() === 'CANCELADA' ? 'pill-red' : (f.esMuestra ? 'pill-warn' : 'pill-ok')}">${f.esMuestra ? `Muestra${String(f.estado || '').toUpperCase() === 'CANCELADA' ? ' · Cancelada' : ''}` : escaparHTML(f.estado)}</span></td>
-          <td>
-            <button class="btn btn-primary btn-sm" type="button" onclick="descargarFactura('${escaparHTML(f.id)}')">Descargar PDF</button>
-            ${String(f.estado || '').toUpperCase() !== 'CANCELADA' ? `<button class="btn btn-danger btn-sm" type="button" onclick="cancelarFacturaAdmin('${escaparHTML(f.id)}', this)">Cancelar</button>` : ''}
-          </td>
-        </tr>`).join('') : `<tr><td colspan="13" style="color:var(--muted);">Sin facturas emitidas.</td></tr>`}
-      </tbody>`;
-  }
+  renderTablaFacturas();
 
   renderTablaOC();
 
@@ -2371,7 +2385,7 @@ async function iniciarAplicacion() {
       const busquedaAdmin = document.getElementById('adm-buscar-criterio');
       if (busquedaAdmin) {
         busquedaAdmin.value = facturaMuestra.id;
-        renderResultadoFacturasAdmin([facturaMuestra], document.getElementById('adm-buscar-resultado'));
+        renderTablaFacturas([facturaMuestra]);
       }
     }
   }
