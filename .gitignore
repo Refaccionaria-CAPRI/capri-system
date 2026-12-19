@@ -1,3 +1,4 @@
 api/config.local.php
 uploads/productos/*
 !uploads/productos/.gitkeep
+!uploads/productos/.htaccess

@@ -10,7 +10,7 @@ El proyecto usa HTML/CSS/JavaScript, una API PHP y MariaDB. La contraseña de la
 
 ## Preparar MariaDB
 
-1. Abre una consola de MariaDB con una cuenta administradora y ejecuta una vez `db/schema.mariadb.sql`. El script crea la base `capri`, las tablas, relaciones, vistas y datos iniciales para el catálogo. Si la base ya existía y sus datos semilla muestran `??` en lugar de acentos, ejecuta también `db/migrations/002_utf8_datos.sql` (es idempotente).
+1. Abre una consola de MariaDB con una cuenta administradora y ejecuta una vez `db/schema.mariadb.sql`. El script crea la base `capri`, las tablas, relaciones, vistas y datos iniciales para el catálogo. En bases existentes, ejecuta las migraciones necesarias: `002_utf8_datos.sql` para corregir datos semilla con acentos dañados, `003_factura_historial.sql` para permitir refacturar pedidos después de cancelar su factura y `004_seguridad_login.sql` para habilitar el límite de intentos fallidos (todas son idempotentes).
 2. Crea un usuario de aplicación con acceso a esa base. Por ejemplo, cambia la contraseña por una propia:
 
    ```sql
@@ -37,7 +37,7 @@ Si PHP no está en el `PATH` (por ejemplo, en una instalación de XAMPP), usa la
 
 Abre `http://127.0.0.1:8000`. No abras `index.html` directamente ni uses Live Server: esos modos no ejecutan PHP. También puedes colocar el proyecto dentro de la carpeta web de XAMPP y abrirlo usando Apache.
 
-La primera solicitud a la API crea el usuario administrador configurado, guardando un hash de su contraseña. El catálogo se carga desde MariaDB; el registro de clientes guarda el hash de contraseña y los pedidos se guardan junto con sus detalles y descuentan existencias dentro de una transacción. Si la API no está configurada o no responde, la página conserva el catálogo de demostración en memoria.
+La primera solicitud a la API crea el usuario administrador configurado, guardando un hash de su contraseña. El catálogo se carga desde MariaDB; el registro de clientes guarda el hash de contraseña y los pedidos se guardan junto con sus detalles y descuentan existencias dentro de una transacción. Si la API no está configurada o no responde, la página conserva únicamente un catálogo de demostración de solo lectura: no hay credenciales demo, ni se pueden registrar pedidos, facturas, productos u órdenes.
 
 ## Alcance de la conexión actual
 
@@ -54,19 +54,27 @@ Todas las rutas se consultan como `api/index.php?ruta=...` y devuelven JSON. Las
 | `session` | GET | público | Estado de la sesión actual. |
 | `login` / `logout` | POST | público / autenticado | Iniciar y cerrar sesión. |
 | `clientes` | POST | público | Registrar cliente y crear su usuario. |
+| `perfil` | GET / PATCH | cliente autenticado | Consultar y actualizar los datos de contacto del cliente. |
+| `password` | PATCH | autenticado | Cambiar la contraseña validando la contraseña actual. |
 | `catalogos` | GET | público | Categorías, métodos de pago y proveedores. |
 | `productos` | GET | público | Catálogo activo; `todos=1` incluye los dados de baja (solo admin). |
 | `productos` | POST / PUT / PATCH / DELETE | admin | Alta, edición y baja lógica (`DISPONIBLE = 0`). |
 | `pedidos` | GET | admin | Todos los pedidos. |
 | `mis-pedidos` | GET | autenticado | Pedidos del cliente en sesión. |
 | `pedidos` | POST | público | Registrar pedido, validar stock y descontar existencias. |
+| `pedidos` | PATCH | admin | Cambiar estado con transiciones controladas; cancelar repone el stock en la misma transacción. |
 | `facturas` | GET | autenticado | Todas (admin) o solo las del cliente; filtros `q` y `estado`. |
 | `facturas` | POST | autenticado | Registro interno de factura y marcado del pedido como `FACTURADO`. |
-| `facturas` | PATCH | admin | Cancela una factura y conserva el registro en el historial. |
+| `facturas` | PATCH | admin | Cancela una factura, conserva el registro en el historial y deja el pedido disponible para facturar de nuevo. |
 | `ordenes-compra` | GET / POST / PUT / PATCH | admin | Consulta, alta y cambio de estado de órdenes. |
 
 Notas sobre el alcance actual:
 
 - Las facturas se registran con `ESTADO_FACTURA = 'TIMBRADA'` como control interno; **no hay timbrado CFDI real ni integración con PAC**. Los campos fiscales se validan (RFC, CP, régimen, uso y forma de pago) y se reutilizan en `DATOS_FISCALES`.
-- Al pasar una orden de compra a `RECIBIDA`, el stock del producto se incrementa una sola vez con la cantidad de la orden.
+- Un pedido solo puede tener una factura activa. Al cancelar la factura se conserva en el historial, el pedido vuelve a `CONFIRMADO` y puede emitirse una factura nueva.
+- El administrador puede confirmar, entregar o cancelar pedidos desde **Gestión de Pedidos**. La cancelación no está disponible después de la entrega ni mientras exista una factura activa; al cancelar se reponen las partidas del pedido.
+- Al pasar una orden de compra de `CONFIRMADA` a `RECIBIDA`, el stock del producto se incrementa una sola vez con la cantidad de la orden. `RECIBIDA` y `CANCELADA` son estados terminales.
+- Un pedido enviado sin sesión solo se acepta si el correo no pertenece a una cuenta registrada; si pertenece a una cuenta, se debe iniciar sesión. Los datos de clientes existentes no se modifican desde pedidos de invitado.
+- Las solicitudes que modifican datos requieren el token CSRF de la sesión. Los intentos fallidos de inicio de sesión se limitan a 5 por usuario/IP y 20 por IP durante 15 minutos; en bases existentes aplica la migración `004_seguridad_login.sql`.
+- Las cookies de sesión son `HttpOnly`, `SameSite=Lax` y se marcan `Secure` al servir el sitio por HTTPS. Configura HTTPS antes de producción; las cabeceras incluyen CSP, protección contra framing y HSTS únicamente bajo HTTPS.
 - Las imágenes, categorías, métodos de pago y proveedores se leen desde MariaDB; si la API no responde, la interfaz conserva los datos de demostración.

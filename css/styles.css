@@ -321,6 +321,11 @@
   .pill-ok { background: var(--success-bg); color: #4ade80; }
   .pill-warn { background: var(--warn-bg); color: #fbbf24; }
   .pill-red { background: var(--red-soft); color: #fca5a5; }
+  .order-lines { min-width: 220px; }
+  .order-lines summary { cursor: pointer; color: var(--text); font-weight: 700; }
+  .order-lines ul { margin: 8px 0; padding-left: 18px; }
+  .order-lines li, .order-lines p { margin: 5px 0; }
+  .demo-banner { padding: 12px 18px; color: #7c2d12; background: #ffedd5; border-bottom: 1px solid #fdba74; text-align: center; }
 
   .hidden { display: none !important; }
 

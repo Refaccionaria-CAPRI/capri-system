@@ -16,6 +16,7 @@
     <div class="sub-nav-title">Procesos del Administrador</div>
     <button id="btn-adm-catalogo" class="active" onclick="irAdmin('adm-catalogo')">📦 Catálogo e Inventario</button>
     <button id="btn-adm-alta" onclick="irAdmin('adm-alta')">➕ Dar de Alta Producto</button>
+    <button id="btn-adm-pedidos" onclick="irAdmin('adm-pedidos')">📋 Gestión de Pedidos</button>
     <button id="btn-adm-oc" onclick="irAdmin('adm-oc')">🧾 Elaborar Orden de Compra</button>
     <button id="btn-adm-factura" onclick="irAdmin('adm-factura')">📄 Elaborar Factura</button>
     <button id="btn-adm-consulta" onclick="irAdmin('adm-consulta')">🔎 Consulta de Factura</button>
@@ -49,6 +50,16 @@
       <div class="window-panel">
         <h3>Tabla de Inventario Detallado</h3>
         <div style="overflow-x:auto;"><table class="data-table" id="tabla-inventario-admin"></table></div>
+      </div>
+    </section>
+
+    <section id="win-adm-pedidos" class="win-admin hidden">
+      <div class="section-header">
+        <h2>Gestión de Pedidos</h2>
+        <span class="process-pill">Estados · cancelación · detalle de partidas</span>
+      </div>
+      <div class="window-panel">
+        <div style="overflow-x:auto;"><table class="data-table" id="tabla-pedidos"></table></div>
       </div>
     </section>
 
@@ -297,11 +308,7 @@
     <section id="win-adm-almacenes" class="win-admin hidden">
       <div class="section-header">
         <h2>Almacenes del Sistema</h2>
-        <span class="process-pill">Pedidos · Facturas · Órdenes de Compra</span>
-      </div>
-      <div class="window-panel" style="margin-bottom:20px;">
-        <h3>Almacén de Pedidos</h3>
-        <div style="overflow-x:auto;"><table class="data-table" id="tabla-pedidos"></table></div>
+        <span class="process-pill">Facturas · Órdenes de Compra</span>
       </div>
       <div class="window-panel" style="margin-bottom:20px;">
         <h3>Almacén de Facturas</h3>

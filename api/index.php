@@ -3,6 +3,14 @@ declare(strict_types=1);
 
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
+header('X-Content-Type-Options: nosniff');
+header('X-Frame-Options: DENY');
+header('Referrer-Policy: strict-origin-when-cross-origin');
+header('Permissions-Policy: geolocation=(), microphone=(), camera=()');
+header("Content-Security-Policy: default-src 'none'; frame-ancestors 'none'; base-uri 'none'");
+if (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') {
+    header('Strict-Transport-Security: max-age=31536000');
+}
 
 function responder(int $status, array $payload): never
 {
@@ -17,10 +25,50 @@ function obtenerJson(): array
     return is_array($data) ? $data : [];
 }
 
+function csrfToken(): string
+{
+    if (empty($_SESSION['csrf_token'])) {
+        $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+    }
+    return (string)$_SESSION['csrf_token'];
+}
+
+function rotarCsrfToken(): string
+{
+    $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+    return (string)$_SESSION['csrf_token'];
+}
+
+function validarCsrf(): void
+{
+    $metodo = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+    if (!in_array($metodo, ['POST', 'PUT', 'PATCH', 'DELETE'], true)) return;
+    $enviado = (string)($_SERVER['HTTP_X_CSRF_TOKEN'] ?? '');
+    if ($enviado === '' || !hash_equals(csrfToken(), $enviado)) {
+        responder(419, ['error' => 'La sesión expiró o la solicitud no es válida. Recarga la página e inténtalo de nuevo.']);
+    }
+}
+
+function ipCliente(): string
+{
+    $ip = trim((string)($_SERVER['REMOTE_ADDR'] ?? 'desconocida'));
+    return $ip !== '' ? substr($ip, 0, 45) : 'desconocida';
+}
+
+function detectarMimeImagen(string $ruta): ?string
+{
+    if (class_exists('finfo')) {
+        $mime = (new finfo(FILEINFO_MIME_TYPE))->file($ruta);
+        if (is_string($mime) && $mime !== '') return $mime;
+    }
+    $info = @getimagesize($ruta);
+    return is_array($info) && !empty($info['mime']) ? (string)$info['mime'] : null;
+}
+
 function usuarioSesion(PDO $pdo): ?array
 {
     if (empty($_SESSION['user_id'])) return null;
-    $stmt = $pdo->prepare('SELECT U.ID_USUARIO, U.NOMBRE_USUARIO, U.ROL, U.ID_CLIENTE, C.NOMBRE_CLIENTE, C.CORREO_CLIENTE FROM USUARIOS U LEFT JOIN CLIENTES C ON C.ID_CLIENTE = U.ID_CLIENTE WHERE U.ID_USUARIO = ? AND U.ESTADO = 1 LIMIT 1');
+    $stmt = $pdo->prepare('SELECT U.ID_USUARIO, U.NOMBRE_USUARIO, U.ROL, U.ID_CLIENTE, C.NOMBRE_CLIENTE, C.CORREO_CLIENTE, C.RFC_CLIENTE, C.CONTACTO_CLIENTE, C.DIRECCION_CLIENTE FROM USUARIOS U LEFT JOIN CLIENTES C ON C.ID_CLIENTE = U.ID_CLIENTE WHERE U.ID_USUARIO = ? AND U.ESTADO = 1 LIMIT 1');
     $stmt->execute([(int)$_SESSION['user_id']]);
     $user = $stmt->fetch();
     return $user ?: null;
@@ -40,6 +88,21 @@ function usuarioAdminRequerido(PDO $pdo): array
     return $user;
 }
 
+function datosSesion(array $user): array
+{
+    $esCliente = ($user['ROL'] ?? '') === 'CLIENTE';
+    return [
+        'authenticated' => true,
+        'usuario' => ($user['NOMBRE_CLIENTE'] ?? '') ?: ($user['NOMBRE_USUARIO'] ?? ''),
+        'email' => $esCliente ? (($user['CORREO_CLIENTE'] ?? '') ?: ($user['NOMBRE_USUARIO'] ?? '')) : '',
+        'rol' => $user['ROL'] ?? '',
+        'telefono' => $esCliente ? ($user['CONTACTO_CLIENTE'] ?? '') : '',
+        'direccion' => $esCliente ? ($user['DIRECCION_CLIENTE'] ?? '') : '',
+        'rfc' => $esCliente ? ($user['RFC_CLIENTE'] ?? '') : '',
+        'csrfToken' => csrfToken(),
+    ];
+}
+
 function folioPedido(int|string $id): string { return 'PED-' . str_pad((string)$id, 3, '0', STR_PAD_LEFT); }
 function folioFactura(int|string $id): string { return 'FAC-' . str_pad((string)$id, 3, '0', STR_PAD_LEFT); }
 function folioOC(int|string $id): string { return 'OC-' . str_pad((string)$id, 3, '0', STR_PAD_LEFT); }
@@ -54,8 +117,18 @@ function idDesdeFolio(string $folio, string $prefix): ?int
     return $n > 0 ? $n : null;
 }
 
+function fechaISOValida(string $fecha): bool
+{
+    $d = DateTimeImmutable::createFromFormat('!Y-m-d', $fecha);
+    return $d !== false && $d->format('Y-m-d') === $fecha;
+}
+
 function mapPedido(array $p): array
 {
+    $estado = strtoupper((string)($p['ESTADO_PEDIDO'] ?? 'PENDIENTE'));
+    $facturado = !empty($p['FACTURADO']);
+    if ($estado === 'FACTURADO' && !$facturado) $estado = 'CONFIRMADO';
+    if ($facturado && !in_array($estado, ['CANCELADO', 'ENTREGADO'], true)) $estado = 'FACTURADO';
     return [
         'id' => folioPedido($p['ID_PEDIDO']),
         'idInterno' => (int)$p['ID_PEDIDO'],
@@ -71,8 +144,10 @@ function mapPedido(array $p): array
         'subtotal' => (float)($p['SUBTOTAL'] ?? 0),
         'iva' => (float)($p['IVA'] ?? 0),
         'total' => (float)($p['TOTAL'] ?? 0),
-        'facturado' => ($p['ESTADO_PEDIDO'] ?? '') === 'FACTURADO' || !empty($p['FACTURADO']),
-        'estado' => $p['ESTADO_PEDIDO'] ?? 'PENDIENTE',
+        'facturado' => $facturado,
+        'facturaId' => $p['FACTURA_ACTIVA'] ?? '',
+        'estado' => $estado,
+        'items' => [],
     ];
 }
 
@@ -144,6 +219,50 @@ function agregarConceptosFacturas(PDO $pdo, array $facturas): array
     return $facturas;
 }
 
+function agregarDetallePedidos(PDO $pdo, array $pedidos): array
+{
+    $pedidoIds = array_values(array_unique(array_filter(
+        array_map(static fn(array $p): int => (int)($p['idInterno'] ?? 0), $pedidos),
+        static fn(int $id): bool => $id > 0
+    )));
+    if (!$pedidoIds) {
+        foreach ($pedidos as &$pedido) $pedido['items'] = [];
+        unset($pedido);
+        return $pedidos;
+    }
+
+    $placeholders = implode(',', array_fill(0, count($pedidoIds), '?'));
+    $stmt = $pdo->prepare(
+        "SELECT dp.ID_PEDIDO, dp.ID_PRODUCTO, p.NOMBRE_PRODUCTO,
+                dp.CANTIDAD, dp.PRECIO_UNITARIO, dp.DESCUENTO
+         FROM DETALLE_PEDIDO dp
+         JOIN PRODUCTO p ON p.ID_PRODUCTO = dp.ID_PRODUCTO
+         WHERE dp.ID_PEDIDO IN ($placeholders)
+         ORDER BY dp.ID_PEDIDO, dp.ID_DETALLE_PEDIDO"
+    );
+    $stmt->execute($pedidoIds);
+    $itemsPorPedido = [];
+    foreach ($stmt->fetchAll() as $row) {
+        $cantidad = (int)$row['CANTIDAD'];
+        $precio = (float)$row['PRECIO_UNITARIO'];
+        $descuento = (float)$row['DESCUENTO'];
+        $itemsPorPedido[(int)$row['ID_PEDIDO']][] = [
+            'id' => $row['ID_PRODUCTO'],
+            'nombre' => $row['NOMBRE_PRODUCTO'],
+            'cantidad' => $cantidad,
+            'precioUnitario' => $precio,
+            'descuento' => $descuento,
+            'importe' => $cantidad * $precio - $descuento,
+        ];
+    }
+
+    foreach ($pedidos as &$pedido) {
+        $pedido['items'] = $itemsPorPedido[(int)$pedido['idInterno']] ?? [];
+    }
+    unset($pedido);
+    return $pedidos;
+}
+
 function mapOC(array $o): array
 {
     return [
@@ -173,7 +292,8 @@ function obtenerPedidoPorId(PDO $pdo, int $id): ?array
         "SELECT p.ID_PEDIDO, p.FECHA_PEDIDO, p.ESTADO_PEDIDO, p.FECHA_ENTREGA, p.DIRECCION_ENVIO,
                 p.OBSERVACIONES, p.ID_CLIENTE, c.NOMBRE_CLIENTE, c.RFC_CLIENTE, c.CORREO_CLIENTE, c.CONTACTO_CLIENTE,
                 mp.METODO, vt.SUBTOTAL, vt.IVA, vt.TOTAL,
-                EXISTS(SELECT 1 FROM FACTURA f WHERE f.ID_PEDIDO = p.ID_PEDIDO) AS FACTURADO
+                EXISTS(SELECT 1 FROM FACTURA f WHERE f.ID_PEDIDO = p.ID_PEDIDO AND f.ESTADO_FACTURA <> 'CANCELADA') AS FACTURADO,
+                (SELECT f.FOLIO FROM FACTURA f WHERE f.ID_PEDIDO = p.ID_PEDIDO AND f.ESTADO_FACTURA <> 'CANCELADA' ORDER BY f.ID_FACTURA DESC LIMIT 1) AS FACTURA_ACTIVA
          FROM PEDIDOS p
          JOIN CLIENTES c ON c.ID_CLIENTE = p.ID_CLIENTE
          LEFT JOIN METODOS_PAGO mp ON mp.ID_METODO_PAGO = p.ID_METODO_PAGO
@@ -191,9 +311,12 @@ if (!is_file($configPath)) {
 $config = require $configPath;
 
 session_name('capri_session');
-ini_set('session.gc_maxlifetime', (string)(365 * 24 * 60 * 60));
+ini_set('session.use_strict_mode', '1');
+ini_set('session.use_only_cookies', '1');
+ini_set('session.use_trans_sid', '0');
+ini_set('session.gc_maxlifetime', (string)(12 * 60 * 60));
 session_set_cookie_params([
-    'lifetime' => 365 * 24 * 60 * 60,
+    'lifetime' => 12 * 60 * 60,
     'httponly' => true,
     'secure' => !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off',
     'samesite' => 'Lax',
@@ -224,31 +347,84 @@ try {
 
     $route = (string)($_GET['ruta'] ?? '');
     $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
+    validarCsrf();
 
     // ---------- SESIÓN / AUTH ----------
     if ($method === 'GET' && $route === 'session') {
         $user = usuarioSesion($pdo);
-        if (!$user) responder(200, ['authenticated' => false]);
-        responder(200, ['authenticated' => true, 'usuario' => $user['NOMBRE_CLIENTE'] ?: $user['NOMBRE_USUARIO'], 'email' => $user['ROL'] === 'CLIENTE' ? ($user['CORREO_CLIENTE'] ?: $user['NOMBRE_USUARIO']) : '', 'rol' => $user['ROL']]);
+        if (!$user) responder(200, ['authenticated' => false, 'csrfToken' => csrfToken()]);
+        responder(200, datosSesion($user));
     }
 
     if ($method === 'POST' && $route === 'login') {
         $input = obtenerJson();
-        $stmt = $pdo->prepare("SELECT U.ID_USUARIO, U.NOMBRE_USUARIO, U.PASSWORD_HASH, U.ROL, C.NOMBRE_CLIENTE, C.CORREO_CLIENTE FROM USUARIOS U LEFT JOIN CLIENTES C ON C.ID_CLIENTE = U.ID_CLIENTE WHERE U.NOMBRE_USUARIO = ? AND U.ESTADO = 1 LIMIT 1");
-        $stmt->execute([trim((string)($input['usuario'] ?? ''))]);
+        $usuarioLogin = trim((string)($input['usuario'] ?? ''));
+        $passwordLogin = (string)($input['password'] ?? '');
+        if ($usuarioLogin === '' || strlen($usuarioLogin) > 100 || strlen($passwordLogin) > 200) {
+            responder(422, ['error' => 'El usuario o la contraseña no tienen un formato válido.']);
+        }
+        $ip = ipCliente();
+        try {
+            $cuentaFallos = $pdo->prepare('SELECT COUNT(*) FROM INTENTOS_LOGIN WHERE IP = ? AND USUARIO = ? AND EXITOSO = 0 AND FECHA_INTENTO >= (NOW() - INTERVAL 15 MINUTE)');
+            $cuentaFallos->execute([$ip, strtolower($usuarioLogin)]);
+            $fallosUsuario = (int)$cuentaFallos->fetchColumn();
+            $cuentaFallosIp = $pdo->prepare('SELECT COUNT(*) FROM INTENTOS_LOGIN WHERE IP = ? AND EXITOSO = 0 AND FECHA_INTENTO >= (NOW() - INTERVAL 15 MINUTE)');
+            $cuentaFallosIp->execute([$ip]);
+            $fallosIp = (int)$cuentaFallosIp->fetchColumn();
+        } catch (PDOException $e) {
+            error_log('[Capri API] Control de intentos no disponible: ' . $e->getMessage());
+            responder(503, ['error' => 'El control de seguridad del inicio de sesión no está disponible. Aplica la migración 004_seguridad_login.sql.']);
+        }
+        if ($fallosUsuario >= 5 || $fallosIp >= 20) {
+            header('Retry-After: 900');
+            responder(429, ['error' => 'Demasiados intentos fallidos. Espera 15 minutos antes de volver a intentarlo.']);
+        }
+        $stmt = $pdo->prepare("SELECT U.ID_USUARIO, U.NOMBRE_USUARIO, U.PASSWORD_HASH, U.ROL, U.ID_CLIENTE, C.NOMBRE_CLIENTE, C.CORREO_CLIENTE, C.RFC_CLIENTE, C.CONTACTO_CLIENTE, C.DIRECCION_CLIENTE FROM USUARIOS U LEFT JOIN CLIENTES C ON C.ID_CLIENTE = U.ID_CLIENTE WHERE U.NOMBRE_USUARIO = ? AND U.ESTADO = 1 LIMIT 1");
+        $stmt->execute([$usuarioLogin]);
         $user = $stmt->fetch();
-        if (!$user || !password_verify((string)($input['password'] ?? ''), $user['PASSWORD_HASH'])) {
+        $exito = $user && password_verify($passwordLogin, (string)$user['PASSWORD_HASH']);
+        try {
+            $registrar = $pdo->prepare('INSERT INTO INTENTOS_LOGIN (IP, USUARIO, EXITOSO) VALUES (?, ?, ?)');
+            $registrar->execute([$ip, strtolower($usuarioLogin), $exito ? 1 : 0]);
+            if ($exito) {
+                $limpiar = $pdo->prepare('DELETE FROM INTENTOS_LOGIN WHERE IP = ? AND USUARIO = ? AND EXITOSO = 0');
+                $limpiar->execute([$ip, strtolower($usuarioLogin)]);
+            }
+        } catch (PDOException $e) {
+            error_log('[Capri API] No se pudo registrar el intento de acceso: ' . $e->getMessage());
+            responder(503, ['error' => 'No se pudo registrar el intento de inicio de sesión. Inténtalo más tarde.']);
+        }
+        if (random_int(1, 100) === 1) {
+            try {
+                $pdo->exec('DELETE FROM INTENTOS_LOGIN WHERE FECHA_INTENTO < (NOW() - INTERVAL 7 DAY)');
+            } catch (PDOException $e) {
+                error_log('[Capri API] No se pudieron limpiar intentos de acceso antiguos: ' . $e->getMessage());
+            }
+        }
+        if (!$exito) {
             responder(401, ['error' => 'Usuario o contraseña incorrectos.']);
         }
         session_regenerate_id(true);
         $_SESSION['user_id'] = (int)$user['ID_USUARIO'];
         $_SESSION['role'] = $user['ROL'];
         $_SESSION['username'] = $user['NOMBRE_USUARIO'];
-        responder(200, ['usuario' => $user['NOMBRE_CLIENTE'] ?: $user['NOMBRE_USUARIO'], 'email' => $user['ROL'] === 'CLIENTE' ? ($user['CORREO_CLIENTE'] ?: $user['NOMBRE_USUARIO']) : '', 'rol' => $user['ROL']]);
+        rotarCsrfToken();
+        responder(200, datosSesion($user));
     }
 
     if ($method === 'POST' && $route === 'logout') {
         $_SESSION = [];
+        if (ini_get('session.use_cookies')) {
+            $params = session_get_cookie_params();
+            setcookie(session_name(), '', [
+                'expires' => time() - 42000,
+                'path' => $params['path'],
+                'domain' => $params['domain'],
+                'secure' => (bool)$params['secure'],
+                'httponly' => true,
+                'samesite' => 'Lax',
+            ]);
+        }
         session_destroy();
         responder(200, ['ok' => true]);
     }
@@ -258,20 +434,35 @@ try {
         $name = trim((string)($input['nombre'] ?? ''));
         $email = strtolower(trim((string)($input['email'] ?? '')));
         $password = (string)($input['password'] ?? '');
-        if ($name === '' || !filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($password) < 8) {
+        if ($name === '' || strlen($name) > 80 || !filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($email) > 100 || strlen($password) < 8) {
             responder(422, ['error' => 'Completa los datos y usa una contraseña de al menos 8 caracteres.']);
         }
         $pdo->beginTransaction();
         try {
-            $createClient = $pdo->prepare('INSERT INTO CLIENTES (NOMBRE_CLIENTE, CORREO_CLIENTE) VALUES (?, ?)');
-            $createClient->execute([$name, $email]);
-            $clientId = (int)$pdo->lastInsertId();
+            $findClient = $pdo->prepare('SELECT ID_CLIENTE FROM CLIENTES WHERE CORREO_CLIENTE = ? LIMIT 1 FOR UPDATE');
+            $findClient->execute([$email]);
+            $existingClientId = $findClient->fetchColumn();
+            $findUser = $pdo->prepare('SELECT ID_USUARIO FROM USUARIOS WHERE NOMBRE_USUARIO = ? OR (ID_CLIENTE IS NOT NULL AND ID_CLIENTE = ?) LIMIT 1');
+            $findUser->execute([$email, $existingClientId ?: 0]);
+            if ($findUser->fetch()) {
+                $pdo->rollBack();
+                responder(409, ['error' => 'Ya existe una cuenta con ese correo.']);
+            }
+            if ($existingClientId) {
+                // Un pedido de invitado pudo crear el cliente sin usuario; se reutiliza al registrarse.
+                $clientId = (int)$existingClientId;
+                $pdo->prepare('UPDATE CLIENTES SET NOMBRE_CLIENTE = ?, ESTADO_CLIENTE = 1 WHERE ID_CLIENTE = ?')->execute([$name, $clientId]);
+            } else {
+                $createClient = $pdo->prepare('INSERT INTO CLIENTES (NOMBRE_CLIENTE, CORREO_CLIENTE) VALUES (?, ?)');
+                $createClient->execute([$name, $email]);
+                $clientId = (int)$pdo->lastInsertId();
+            }
             $createUser = $pdo->prepare("INSERT INTO USUARIOS (ID_CLIENTE, NOMBRE_USUARIO, PASSWORD_HASH, ROL) VALUES (?, ?, ?, 'CLIENTE')");
             $createUser->execute([$clientId, $email, password_hash($password, PASSWORD_DEFAULT)]);
             $userId = (int)$pdo->lastInsertId();
             $pdo->commit();
         } catch (Throwable $e) {
-            $pdo->rollBack();
+            if ($pdo->inTransaction()) $pdo->rollBack();
             if ($e instanceof PDOException && str_contains($e->getMessage(), '1062')) {
                 responder(409, ['error' => 'Ya existe una cuenta con ese correo.']);
             }
@@ -281,19 +472,81 @@ try {
         $_SESSION['user_id'] = $userId;
         $_SESSION['role'] = 'CLIENTE';
         $_SESSION['username'] = $email;
-        responder(201, ['id' => $clientId, 'nombre' => $name, 'email' => $email]);
+        rotarCsrfToken();
+        responder(201, ['id' => $clientId, 'nombre' => $name, 'email' => $email, 'csrfToken' => csrfToken()]);
+    }
+
+    if ($method === 'GET' && $route === 'perfil') {
+        $user = usuarioAutenticadoRequerido($pdo);
+        if (($user['ROL'] ?? '') !== 'CLIENTE') {
+            responder(200, ['perfil' => ['nombre' => $user['NOMBRE_USUARIO'] ?? '', 'email' => '', 'telefono' => '', 'direccion' => '', 'rfc' => '', 'rol' => $user['ROL'] ?? '']]);
+        }
+        $stmt = $pdo->prepare('SELECT NOMBRE_CLIENTE, CORREO_CLIENTE, RFC_CLIENTE, CONTACTO_CLIENTE, DIRECCION_CLIENTE FROM CLIENTES WHERE ID_CLIENTE = ? LIMIT 1');
+        $stmt->execute([(int)$user['ID_CLIENTE']]);
+        $cliente = $stmt->fetch() ?: [];
+        responder(200, ['perfil' => [
+            'nombre' => $cliente['NOMBRE_CLIENTE'] ?? '',
+            'email' => $cliente['CORREO_CLIENTE'] ?? '',
+            'telefono' => $cliente['CONTACTO_CLIENTE'] ?? '',
+            'direccion' => $cliente['DIRECCION_CLIENTE'] ?? '',
+            'rfc' => $cliente['RFC_CLIENTE'] ?? '',
+            'rol' => 'CLIENTE',
+        ]]);
+    }
+
+    if ($method === 'PATCH' && $route === 'perfil') {
+        $user = usuarioAutenticadoRequerido($pdo);
+        if (($user['ROL'] ?? '') !== 'CLIENTE') {
+            responder(403, ['error' => 'Solo las cuentas de cliente pueden editar este perfil.']);
+        }
+        $input = obtenerJson();
+        $name = trim((string)($input['nombre'] ?? ''));
+        $phone = trim((string)($input['telefono'] ?? ''));
+        $address = trim((string)($input['direccion'] ?? ''));
+        $rfc = strtoupper(trim((string)($input['rfc'] ?? '')));
+        if ($name === '' || strlen($name) > 80) responder(422, ['error' => 'El nombre es obligatorio y debe tener máximo 80 caracteres.']);
+        if (strlen($phone) > 20 || strlen($address) > 500) responder(422, ['error' => 'Revisa los datos de contacto y la dirección.']);
+        if ($rfc !== '' && !preg_match('/^[A-ZÑ&0-9]{12,13}$/', $rfc)) responder(422, ['error' => 'El RFC no es válido.']);
+        $pdo->prepare('UPDATE CLIENTES SET NOMBRE_CLIENTE = ?, CONTACTO_CLIENTE = ?, DIRECCION_CLIENTE = ?, RFC_CLIENTE = ? WHERE ID_CLIENTE = ?')
+            ->execute([$name, $phone ?: null, $address ?: null, $rfc ?: null, (int)$user['ID_CLIENTE']]);
+        $email = (string)(($user['CORREO_CLIENTE'] ?? '') ?: ($user['NOMBRE_USUARIO'] ?? ''));
+        responder(200, ['perfil' => ['nombre' => $name, 'email' => $email, 'telefono' => $phone, 'direccion' => $address, 'rfc' => $rfc, 'rol' => 'CLIENTE']]);
+    }
+
+    if ($method === 'PATCH' && $route === 'password') {
+        $user = usuarioAutenticadoRequerido($pdo);
+        $input = obtenerJson();
+        $actual = (string)($input['actual'] ?? '');
+        $nueva = (string)($input['nueva'] ?? '');
+        if (strlen($nueva) < 8) responder(422, ['error' => 'La nueva contraseña debe tener al menos 8 caracteres.']);
+        if (strlen($nueva) > 200) responder(422, ['error' => 'La nueva contraseña es demasiado larga.']);
+        $stmt = $pdo->prepare('SELECT PASSWORD_HASH FROM USUARIOS WHERE ID_USUARIO = ? LIMIT 1');
+        $stmt->execute([(int)$user['ID_USUARIO']]);
+        $hash = (string)$stmt->fetchColumn();
+        if ($hash === '' || !password_verify($actual, $hash)) {
+            responder(401, ['error' => 'La contraseña actual no es correcta.']);
+        }
+        $pdo->prepare('UPDATE USUARIOS SET PASSWORD_HASH = ? WHERE ID_USUARIO = ?')->execute([password_hash($nueva, PASSWORD_DEFAULT), (int)$user['ID_USUARIO']]);
+        session_regenerate_id(true);
+        rotarCsrfToken();
+        responder(200, ['ok' => true, 'csrfToken' => csrfToken()]);
     }
 
     // ---------- CATÁLOGOS ----------
     if ($method === 'GET' && $route === 'catalogos') {
         $categories = $pdo->query("SELECT NOMBRE_CATEGORIA FROM CATEGORIA ORDER BY NOMBRE_CATEGORIA")->fetchAll(PDO::FETCH_COLUMN);
         $paymentMethods = $pdo->query("SELECT METODO FROM METODOS_PAGO ORDER BY METODO")->fetchAll(PDO::FETCH_COLUMN);
-        $suppliers = $pdo->query("SELECT ID_PROVEEDOR, NOMBRE_PROVEEDOR FROM PROVEEDOR WHERE ESTADO_PROVEEDOR = 1 ORDER BY NOMBRE_PROVEEDOR")->fetchAll();
-        responder(200, [
+        $user = usuarioSesion($pdo);
+        $esAdmin = $user !== null && ($user['ROL'] ?? '') === 'ADMIN';
+        $payload = [
             'categorias' => array_values($categories),
             'metodosPago' => array_values($paymentMethods),
-            'proveedores' => array_map(static fn(array $p): array => ['id' => (string)$p['ID_PROVEEDOR'], 'nombre' => $p['NOMBRE_PROVEEDOR']], $suppliers),
-        ]);
+        ];
+        if ($esAdmin) {
+            $suppliers = $pdo->query("SELECT ID_PROVEEDOR, NOMBRE_PROVEEDOR FROM PROVEEDOR WHERE ESTADO_PROVEEDOR = 1 ORDER BY NOMBRE_PROVEEDOR")->fetchAll();
+            $payload['proveedores'] = array_map(static fn(array $p): array => ['id' => (string)$p['ID_PROVEEDOR'], 'nombre' => $p['NOMBRE_PROVEEDOR']], $suppliers);
+        }
+        responder(200, $payload);
     }
     // ---------- PRODUCTOS ----------
     if ($method === 'GET' && $route === 'productos') {
@@ -301,7 +554,9 @@ try {
         foreach ($pdo->query('SELECT ID_PRODUCTO, RUTA_IMAGEN FROM PRODUCTO_IMAGEN ORDER BY POSICION, ID_IMAGEN')->fetchAll() as $imageRow) {
             $images[(string)$imageRow['ID_PRODUCTO']][] = $imageRow['RUTA_IMAGEN'];
         }
-        $includeDisabled = ($_GET['todos'] ?? '') === '1' && !empty($_SESSION['user_id']) && ($_SESSION['role'] ?? '') === 'ADMIN';
+        $user = usuarioSesion($pdo);
+        $esAdmin = $user !== null && ($user['ROL'] ?? '') === 'ADMIN';
+        $includeDisabled = ($_GET['todos'] ?? '') === '1' && $esAdmin;
         $sql = "SELECT p.ID_PRODUCTO, p.NOMBRE_PRODUCTO, COALESCE(c.NOMBRE_CATEGORIA, 'Sin categoría') AS CATEGORIA,
                     p.MARCA, p.MODELO, p.DESCRIPCION_PRODUCTO, p.COSTO, p.PRECIO_VENTA, p.STOCK, p.STOCK_MINIMO, p.DISPONIBLE,
                     (SELECT pp.ID_PROVEEDOR FROM PRODUCTO_PROVEEDOR pp WHERE pp.ID_PRODUCTO = p.ID_PRODUCTO LIMIT 1) AS ID_PROVEEDOR
@@ -309,15 +564,27 @@ try {
         if (!$includeDisabled) $sql .= " WHERE p.DISPONIBLE = 1";
         $sql .= " ORDER BY p.NOMBRE_PRODUCTO";
         $products = $pdo->query($sql)->fetchAll();
-        $suppliers = $pdo->query("SELECT ID_PROVEEDOR, NOMBRE_PROVEEDOR FROM PROVEEDOR WHERE ESTADO_PROVEEDOR = 1 ORDER BY NOMBRE_PROVEEDOR")->fetchAll();
-        responder(200, ['productos' => array_map(static fn(array $p): array => [
-            'id' => $p['ID_PRODUCTO'], 'nombre' => $p['NOMBRE_PRODUCTO'], 'categoria' => $p['CATEGORIA'],
-            'marca' => $p['MARCA'] ?? '', 'modelo' => $p['MODELO'] ?? '', 'caracteristicas' => $p['DESCRIPCION_PRODUCTO'] ?? '',
-            'costo' => (float)$p['COSTO'], 'precio' => (float)$p['PRECIO_VENTA'], 'stock' => (int)$p['STOCK'],
-            'stockMin' => (int)$p['STOCK_MINIMO'], 'proveedorId' => $p['ID_PROVEEDOR'] === null ? '' : (string)$p['ID_PROVEEDOR'],
-            'disponible' => (int)$p['DISPONIBLE'] === 1,
-            'imagenes' => $images[(string)$p['ID_PRODUCTO']] ?? [],
-        ], $products), 'proveedores' => array_map(static fn(array $p): array => ['id' => (string)$p['ID_PROVEEDOR'], 'nombre' => $p['NOMBRE_PROVEEDOR']], $suppliers)]);
+        $productos = array_map(static function (array $p) use ($images, $esAdmin): array {
+            $item = [
+                'id' => $p['ID_PRODUCTO'], 'nombre' => $p['NOMBRE_PRODUCTO'], 'categoria' => $p['CATEGORIA'],
+                'marca' => $p['MARCA'] ?? '', 'modelo' => $p['MODELO'] ?? '', 'caracteristicas' => $p['DESCRIPCION_PRODUCTO'] ?? '',
+                'precio' => (float)$p['PRECIO_VENTA'], 'stock' => (int)$p['STOCK'],
+                'disponible' => (int)$p['DISPONIBLE'] === 1,
+                'imagenes' => $images[(string)$p['ID_PRODUCTO']] ?? [],
+            ];
+            if ($esAdmin) {
+                $item['costo'] = (float)$p['COSTO'];
+                $item['stockMin'] = (int)$p['STOCK_MINIMO'];
+                $item['proveedorId'] = $p['ID_PROVEEDOR'] === null ? '' : (string)$p['ID_PROVEEDOR'];
+            }
+            return $item;
+        }, $products);
+        $payload = ['productos' => $productos];
+        if ($esAdmin) {
+            $suppliers = $pdo->query("SELECT ID_PROVEEDOR, NOMBRE_PROVEEDOR FROM PROVEEDOR WHERE ESTADO_PROVEEDOR = 1 ORDER BY NOMBRE_PROVEEDOR")->fetchAll();
+            $payload['proveedores'] = array_map(static fn(array $p): array => ['id' => (string)$p['ID_PROVEEDOR'], 'nombre' => $p['NOMBRE_PROVEEDOR']], $suppliers);
+        }
+        responder(200, $payload);
     }
 
     if ($method === 'POST' && $route === 'productos') {
@@ -349,11 +616,15 @@ try {
                 $mimeExtensions = ['image/jpeg'=>'jpg', 'image/png'=>'png', 'image/webp'=>'webp'];
                 $insertImage = $pdo->prepare('INSERT INTO PRODUCTO_IMAGEN (ID_PRODUCTO, RUTA_IMAGEN, POSICION) VALUES (?, ?, ?)');
                 for ($i = 0; $i < $fileCount; $i++) {
-                    if (($images['error'][$i] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK || (int)$images['size'][$i] > 5 * 1024 * 1024) throw new DomainException('Cada foto debe pesar máximo 5 MB.');
-                    $mime = (new finfo(FILEINFO_MIME_TYPE))->file($images['tmp_name'][$i]);
-                    if (!isset($mimeExtensions[$mime]) || @getimagesize($images['tmp_name'][$i]) === false) throw new DomainException('Solo se aceptan fotos JPG, PNG o WebP válidas.');
+                    $tmpName = (string)($images['tmp_name'][$i] ?? '');
+                    if (($images['error'][$i] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK || (int)$images['size'][$i] > 5 * 1024 * 1024 || $tmpName === '' || !is_uploaded_file($tmpName)) throw new DomainException('Cada foto debe pesar máximo 5 MB.');
+                    $info = @getimagesize($tmpName);
+                    if (!is_array($info) || $info[0] < 1 || $info[1] < 1 || $info[0] > 8000 || $info[1] > 8000) throw new DomainException('Solo se aceptan fotos JPG, PNG o WebP válidas de hasta 8000 px por lado.');
+                    $mime = detectarMimeImagen($tmpName);
+                    if ($mime === null || !isset($mimeExtensions[$mime]) || ($info['mime'] ?? '') !== $mime) throw new DomainException('Solo se aceptan fotos JPG, PNG o WebP válidas.');
                     $filename = bin2hex(random_bytes(16)) . '.' . $mimeExtensions[$mime];
-                    if (!move_uploaded_file($images['tmp_name'][$i], $uploadRoot . '/' . $filename)) throw new RuntimeException('No se pudo guardar una de las fotos.');
+                    if (!move_uploaded_file($tmpName, $uploadRoot . '/' . $filename)) throw new RuntimeException('No se pudo guardar una de las fotos.');
+                    @chmod($uploadRoot . '/' . $filename, 0644);
                     $relativePath = 'uploads/productos/' . rawurlencode($id) . '/' . $filename;
                     $uploaded[] = dirname(__DIR__) . '/' . $relativePath;
                     $insertImage->execute([$id, $relativePath, $i]);
@@ -439,14 +710,15 @@ try {
             "SELECT p.ID_PEDIDO, p.FECHA_PEDIDO, p.ESTADO_PEDIDO, p.FECHA_ENTREGA, p.DIRECCION_ENVIO,
                     p.OBSERVACIONES, c.NOMBRE_CLIENTE, c.RFC_CLIENTE, c.CORREO_CLIENTE, c.CONTACTO_CLIENTE,
                     mp.METODO, vt.SUBTOTAL, vt.IVA, vt.TOTAL,
-                    EXISTS(SELECT 1 FROM FACTURA f WHERE f.ID_PEDIDO = p.ID_PEDIDO) AS FACTURADO
+                    EXISTS(SELECT 1 FROM FACTURA f WHERE f.ID_PEDIDO = p.ID_PEDIDO AND f.ESTADO_FACTURA <> 'CANCELADA') AS FACTURADO,
+                    (SELECT f.FOLIO FROM FACTURA f WHERE f.ID_PEDIDO = p.ID_PEDIDO AND f.ESTADO_FACTURA <> 'CANCELADA' ORDER BY f.ID_FACTURA DESC LIMIT 1) AS FACTURA_ACTIVA
              FROM PEDIDOS p
              JOIN CLIENTES c ON c.ID_CLIENTE = p.ID_CLIENTE
              LEFT JOIN METODOS_PAGO mp ON mp.ID_METODO_PAGO = p.ID_METODO_PAGO
              LEFT JOIN V_PEDIDOS_TOTALES vt ON vt.ID_PEDIDO = p.ID_PEDIDO
              ORDER BY p.ID_PEDIDO DESC"
         )->fetchAll();
-        responder(200, ['pedidos' => array_map('mapPedido', $rows)]);
+        responder(200, ['pedidos' => agregarDetallePedidos($pdo, array_map('mapPedido', $rows))]);
     }
 
     if ($method === 'GET' && $route === 'mis-pedidos') {
@@ -457,7 +729,8 @@ try {
             "SELECT p.ID_PEDIDO, p.FECHA_PEDIDO, p.ESTADO_PEDIDO, p.FECHA_ENTREGA, p.DIRECCION_ENVIO,
                     p.OBSERVACIONES, c.NOMBRE_CLIENTE, c.RFC_CLIENTE, c.CORREO_CLIENTE, c.CONTACTO_CLIENTE,
                     mp.METODO, vt.SUBTOTAL, vt.IVA, vt.TOTAL,
-                    EXISTS(SELECT 1 FROM FACTURA f WHERE f.ID_PEDIDO = p.ID_PEDIDO) AS FACTURADO
+                    EXISTS(SELECT 1 FROM FACTURA f WHERE f.ID_PEDIDO = p.ID_PEDIDO AND f.ESTADO_FACTURA <> 'CANCELADA') AS FACTURADO,
+                    (SELECT f.FOLIO FROM FACTURA f WHERE f.ID_PEDIDO = p.ID_PEDIDO AND f.ESTADO_FACTURA <> 'CANCELADA' ORDER BY f.ID_FACTURA DESC LIMIT 1) AS FACTURA_ACTIVA
              FROM PEDIDOS p
              JOIN CLIENTES c ON c.ID_CLIENTE = p.ID_CLIENTE
              LEFT JOIN METODOS_PAGO mp ON mp.ID_METODO_PAGO = p.ID_METODO_PAGO
@@ -466,7 +739,7 @@ try {
              ORDER BY p.ID_PEDIDO DESC"
         );
         $stmt->execute([$clienteId]);
-        responder(200, ['pedidos' => array_map('mapPedido', $stmt->fetchAll())]);
+        responder(200, ['pedidos' => agregarDetallePedidos($pdo, array_map('mapPedido', $stmt->fetchAll()))]);
     }
 
     if ($method === 'POST' && $route === 'pedidos') {
@@ -474,23 +747,55 @@ try {
         $name = trim((string)($input['cliente'] ?? ''));
         $email = strtolower(trim((string)($input['correo'] ?? '')));
         $items = $input['items'] ?? [];
-        if ($name === '' || !filter_var($email, FILTER_VALIDATE_EMAIL) || !is_array($items) || count($items) === 0) {
+        $user = usuarioSesion($pdo);
+        $clienteAutenticado = $user !== null && ($user['ROL'] ?? '') === 'CLIENTE' && (int)($user['ID_CLIENTE'] ?? 0) > 0;
+        if ($clienteAutenticado) {
+            if ($name === '') $name = trim((string)(($user['NOMBRE_CLIENTE'] ?? '') ?: ($user['NOMBRE_USUARIO'] ?? '')));
+            $email = strtolower(trim((string)($user['CORREO_CLIENTE'] ?? '')));
+            if ($email === '') $email = strtolower(trim((string)($user['NOMBRE_USUARIO'] ?? '')));
+        }
+        $rfc = strtoupper(trim((string)($input['rfc'] ?? '')));
+        $phone = trim((string)($input['telefono'] ?? ''));
+        $address = trim((string)($input['direccion'] ?? ''));
+        $obs = trim((string)($input['observaciones'] ?? ''));
+        if ($name === '' || strlen($name) > 80 || !filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($email) > 100 || !is_array($items) || count($items) === 0) {
             responder(422, ['error' => 'Faltan los datos del cliente o los productos.']);
+        }
+        if (strlen($phone) > 20 || strlen($address) > 500 || strlen($obs) > 1000) {
+            responder(422, ['error' => 'Revisa la longitud del teléfono, la dirección o las observaciones.']);
+        }
+        if ($rfc !== '' && !preg_match('/^[A-ZÑ&0-9]{12,13}$/', $rfc)) {
+            responder(422, ['error' => 'El RFC no es válido.']);
+        }
+        $fechaEntrega = trim((string)($input['fechaEntrega'] ?? ''));
+        if ($fechaEntrega !== '' && !fechaISOValida($fechaEntrega)) {
+            responder(422, ['error' => 'La fecha de entrega no es válida.']);
         }
 
         $pdo->beginTransaction();
         try {
-            $findClient = $pdo->prepare('SELECT ID_CLIENTE FROM CLIENTES WHERE CORREO_CLIENTE = ? LIMIT 1 FOR UPDATE');
-            $findClient->execute([$email]);
-            $client = $findClient->fetch();
-            if ($client) {
-                $clientId = (int)$client['ID_CLIENTE'];
-                $updateClient = $pdo->prepare('UPDATE CLIENTES SET NOMBRE_CLIENTE = ?, RFC_CLIENTE = ?, CONTACTO_CLIENTE = ?, DIRECCION_CLIENTE = ? WHERE ID_CLIENTE = ?');
-                $updateClient->execute([$name, trim((string)($input['rfc'] ?? '')) ?: null, trim((string)($input['telefono'] ?? '')) ?: null, trim((string)($input['direccion'] ?? '')) ?: null, $clientId]);
+            if ($clienteAutenticado) {
+                $clientId = (int)$user['ID_CLIENTE'];
+                $updateClient = $pdo->prepare('UPDATE CLIENTES SET NOMBRE_CLIENTE = ?, RFC_CLIENTE = COALESCE(?, RFC_CLIENTE), CONTACTO_CLIENTE = COALESCE(?, CONTACTO_CLIENTE), DIRECCION_CLIENTE = COALESCE(?, DIRECCION_CLIENTE) WHERE ID_CLIENTE = ?');
+                $updateClient->execute([$name, $rfc ?: null, $phone ?: null, $address ?: null, $clientId]);
             } else {
-                $createClient = $pdo->prepare('INSERT INTO CLIENTES (NOMBRE_CLIENTE, CORREO_CLIENTE, RFC_CLIENTE, CONTACTO_CLIENTE, DIRECCION_CLIENTE) VALUES (?, ?, ?, ?, ?)');
-                $createClient->execute([$name, $email, trim((string)($input['rfc'] ?? '')) ?: null, trim((string)($input['telefono'] ?? '')) ?: null, trim((string)($input['direccion'] ?? '')) ?: null]);
-                $clientId = (int)$pdo->lastInsertId();
+                $findClient = $pdo->prepare('SELECT ID_CLIENTE FROM CLIENTES WHERE CORREO_CLIENTE = ? LIMIT 1 FOR UPDATE');
+                $findClient->execute([$email]);
+                $client = $findClient->fetch();
+                if ($client) {
+                    $clientId = (int)$client['ID_CLIENTE'];
+                    $checkUser = $pdo->prepare('SELECT ID_USUARIO FROM USUARIOS WHERE ID_CLIENTE = ? LIMIT 1');
+                    $checkUser->execute([$clientId]);
+                    if ($checkUser->fetch()) {
+                        $pdo->rollBack();
+                        responder(409, ['error' => 'Ese correo ya tiene una cuenta. Inicia sesión para realizar el pedido.']);
+                    }
+                    // Cliente invitado ya existente: no se actualizan sus datos sin sesión.
+                } else {
+                    $createClient = $pdo->prepare('INSERT INTO CLIENTES (NOMBRE_CLIENTE, CORREO_CLIENTE, RFC_CLIENTE, CONTACTO_CLIENTE, DIRECCION_CLIENTE) VALUES (?, ?, ?, ?, ?)');
+                    $createClient->execute([$name, $email, $rfc ?: null, $phone ?: null, $address ?: null]);
+                    $clientId = (int)$pdo->lastInsertId();
+                }
             }
 
             $methodName = trim((string)($input['metodoPago'] ?? ''));
@@ -498,18 +803,25 @@ try {
             $findMethod->execute([$methodName]);
             $paymentMethodId = $findMethod->fetchColumn() ?: null;
             $createOrder = $pdo->prepare("INSERT INTO PEDIDOS (ID_CLIENTE, ID_METODO_PAGO, ESTADO_PEDIDO, DIRECCION_ENVIO, FECHA_ENTREGA, OBSERVACIONES) VALUES (?, ?, 'PENDIENTE', ?, ?, ?)");
-            $createOrder->execute([$clientId, $paymentMethodId, trim((string)($input['direccion'] ?? '')) ?: null, ($input['fechaEntrega'] ?? '') ?: null, trim((string)($input['observaciones'] ?? '')) ?: null]);
+            $createOrder->execute([$clientId, $paymentMethodId, $address ?: null, $fechaEntrega ?: null, $obs ?: null]);
             $orderId = (int)$pdo->lastInsertId();
-            $getProduct = $pdo->prepare('SELECT PRECIO_VENTA, STOCK FROM PRODUCTO WHERE ID_PRODUCTO = ? AND DISPONIBLE = 1 FOR UPDATE');
+            $getProduct = $pdo->prepare('SELECT NOMBRE_PRODUCTO, PRECIO_VENTA, STOCK FROM PRODUCTO WHERE ID_PRODUCTO = ? AND DISPONIBLE = 1 FOR UPDATE');
             $createDetail = $pdo->prepare('INSERT INTO DETALLE_PEDIDO (ID_PEDIDO, ID_PRODUCTO, CANTIDAD, PRECIO_UNITARIO) VALUES (?, ?, ?, ?)');
             $updateStock = $pdo->prepare('UPDATE PRODUCTO SET STOCK = STOCK - ? WHERE ID_PRODUCTO = ?');
             $subtotal = 0.0;
+            $vistos = [];
+            $pedidoItems = [];
             foreach ($items as $item) {
-                $productId = (string)($item['id'] ?? '');
+                if (!is_array($item)) throw new DomainException('Hay un producto no válido en el pedido.');
+                $productId = trim((string)($item['id'] ?? ''));
                 $quantity = filter_var($item['cant'] ?? null, FILTER_VALIDATE_INT);
-                if ($productId === '' || !$quantity || $quantity < 1) {
+                if ($productId === '' || !$quantity || $quantity < 1 || $quantity > 10000) {
                     throw new DomainException('Hay una cantidad de producto no válida.');
                 }
+                if (isset($vistos[$productId])) {
+                    throw new DomainException('No se puede repetir el mismo producto en el pedido.');
+                }
+                $vistos[$productId] = true;
                 $getProduct->execute([$productId]);
                 $product = $getProduct->fetch();
                 if (!$product || (int)$product['STOCK'] < $quantity) {
@@ -519,6 +831,10 @@ try {
                 $createDetail->execute([$orderId, $productId, $quantity, $price]);
                 $updateStock->execute([$quantity, $productId]);
                 $subtotal += $price * $quantity;
+                $pedidoItems[] = [
+                    'id' => $productId, 'nombre' => $product['NOMBRE_PRODUCTO'], 'cantidad' => $quantity,
+                    'precioUnitario' => $price, 'descuento' => 0.0, 'importe' => $price * $quantity,
+                ];
             }
             $pdo->commit();
         } catch (Throwable $e) {
@@ -530,12 +846,77 @@ try {
         }
 
         responder(201, ['pedido' => [
-            'id' => folioPedido($orderId), 'idInterno' => $orderId, 'fecha' => date('Y-m-d'), 'cliente' => $name, 'rfc' => (string)($input['rfc'] ?? ''),
-            'correo' => $email, 'telefono' => (string)($input['telefono'] ?? ''), 'direccion' => (string)($input['direccion'] ?? ''),
-            'metodoPago' => $methodName, 'fechaEntrega' => ($input['fechaEntrega'] ?? '') ?: date('Y-m-d'),
-            'observaciones' => (string)($input['observaciones'] ?? ''), 'subtotal' => round($subtotal, 2),
-            'iva' => round($subtotal * .16, 2), 'total' => round($subtotal * 1.16, 2), 'facturado' => false, 'estado' => 'PENDIENTE',
+            'id' => folioPedido($orderId), 'idInterno' => $orderId, 'fecha' => date('Y-m-d'), 'cliente' => $name, 'rfc' => $rfc,
+            'correo' => $email, 'telefono' => $phone, 'direccion' => $address,
+            'metodoPago' => $methodName, 'fechaEntrega' => $fechaEntrega ?: date('Y-m-d'),
+            'observaciones' => $obs, 'subtotal' => round($subtotal, 2),
+            'iva' => round($subtotal * .16, 2), 'total' => round($subtotal * 1.16, 2), 'facturado' => false,
+            'facturaId' => '', 'estado' => 'PENDIENTE', 'items' => $pedidoItems,
         ]]);
+    }
+
+    if ($method === 'PATCH' && $route === 'pedidos') {
+        usuarioAdminRequerido($pdo);
+        $input = obtenerJson();
+        $pedidoId = idDesdeFolio((string)($input['id'] ?? $_GET['id'] ?? ''), 'PED-');
+        $estado = strtoupper(trim((string)($input['estado'] ?? '')));
+        $permitidos = ['PENDIENTE', 'CONFIRMADO', 'FACTURADO', 'ENTREGADO', 'CANCELADO'];
+        $transiciones = [
+            'PENDIENTE' => ['CONFIRMADO', 'CANCELADO'],
+            'CONFIRMADO' => ['ENTREGADO', 'CANCELADO'],
+            'FACTURADO' => ['ENTREGADO', 'CANCELADO'],
+            'ENTREGADO' => [],
+            'CANCELADO' => [],
+        ];
+        if (!$pedidoId || !in_array($estado, $permitidos, true)) {
+            responder(422, ['error' => 'Pedido o estado no válido.']);
+        }
+        $pdo->beginTransaction();
+        try {
+            $stmt = $pdo->prepare('SELECT ID_PEDIDO, ESTADO_PEDIDO FROM PEDIDOS WHERE ID_PEDIDO = ? LIMIT 1 FOR UPDATE');
+            $stmt->execute([$pedidoId]);
+            $pedido = $stmt->fetch();
+            if (!$pedido) { $pdo->rollBack(); responder(404, ['error' => 'El pedido no existe.']); }
+            $estadoActual = strtoupper((string)$pedido['ESTADO_PEDIDO']);
+            if ($estadoActual !== $estado) {
+                if (!in_array($estado, $transiciones[$estadoActual] ?? [], true)) {
+                    $mensaje = $estado === 'CANCELADO' && $estadoActual === 'FACTURADO'
+                        ? 'Cancela primero la factura activa del pedido antes de cancelarlo.'
+                        : "No se puede cambiar un pedido de $estadoActual a $estado.";
+                    $pdo->rollBack();
+                    responder(409, ['error' => $mensaje]);
+                }
+                if ($estado === 'CANCELADO') {
+                    $facturaActiva = $pdo->prepare("SELECT FOLIO FROM FACTURA WHERE ID_PEDIDO = ? AND ESTADO_FACTURA <> 'CANCELADA' LIMIT 1 FOR UPDATE");
+                    $facturaActiva->execute([$pedidoId]);
+                    $folioActivo = $facturaActiva->fetchColumn();
+                    if ($folioActivo) {
+                        $pdo->rollBack();
+                        responder(409, ['error' => 'Cancela primero la factura activa ' . $folioActivo . ' antes de cancelar el pedido.']);
+                    }
+                    $detalles = $pdo->prepare('SELECT ID_PRODUCTO, CANTIDAD FROM DETALLE_PEDIDO WHERE ID_PEDIDO = ? FOR UPDATE');
+                    $detalles->execute([$pedidoId]);
+                    $reponerStock = $pdo->prepare('UPDATE PRODUCTO SET STOCK = STOCK + ? WHERE ID_PRODUCTO = ?');
+                    foreach ($detalles->fetchAll() as $detalle) {
+                        $reponerStock->execute([(int)$detalle['CANTIDAD'], $detalle['ID_PRODUCTO']]);
+                    }
+                }
+                $pdo->prepare(
+                    "UPDATE PEDIDOS
+                     SET ESTADO_PEDIDO = ?,
+                         FECHA_CONFIRMACION = CASE WHEN ? = 'CONFIRMADO' AND FECHA_CONFIRMACION IS NULL THEN NOW() ELSE FECHA_CONFIRMACION END
+                     WHERE ID_PEDIDO = ?"
+                )->execute([$estado, $estado, $pedidoId]);
+            }
+            $pdo->commit();
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            throw $e;
+        }
+        $row = obtenerPedidoPorId($pdo, $pedidoId);
+        if (!$row) responder(404, ['error' => 'El pedido no existe.']);
+        $pedidoActualizado = agregarDetallePedidos($pdo, [mapPedido($row)])[0];
+        responder(200, ['pedido' => $pedidoActualizado]);
     }
     // ---------- FACTURAS ----------
     if ($method === 'GET' && $route === 'facturas') {
@@ -612,6 +993,10 @@ try {
 
         $pdo->beginTransaction();
         try {
+            // Bloquea el pedido para serializar la emisión y cancelación de facturas del mismo pedido.
+            $lockPedido = $pdo->prepare('SELECT ID_PEDIDO FROM PEDIDOS WHERE ID_PEDIDO = ? LIMIT 1 FOR UPDATE');
+            $lockPedido->execute([$pedidoId]);
+            if (!$lockPedido->fetch()) { $pdo->rollBack(); responder(404, ['error' => 'El pedido no existe.']); }
             $pedido = obtenerPedidoPorId($pdo, $pedidoId);
             if (!$pedido) { $pdo->rollBack(); responder(404, ['error' => 'El pedido no existe.']); }
             if (($user['ROL'] ?? '') !== 'ADMIN') {
@@ -620,7 +1005,10 @@ try {
                     $pdo->rollBack(); responder(403, ['error' => 'No puedes facturar este pedido.']);
                 }
             }
-            $exists = $pdo->prepare('SELECT ID_FACTURA FROM FACTURA WHERE ID_PEDIDO = ? LIMIT 1 FOR UPDATE');
+            if (strtoupper((string)($pedido['ESTADO_PEDIDO'] ?? '')) === 'CANCELADO') {
+                $pdo->rollBack(); responder(409, ['error' => 'No se puede facturar un pedido cancelado.']);
+            }
+            $exists = $pdo->prepare("SELECT ID_FACTURA FROM FACTURA WHERE ID_PEDIDO = ? AND ESTADO_FACTURA <> 'CANCELADA' LIMIT 1 FOR UPDATE");
             $exists->execute([$pedidoId]);
             if ($exists->fetch()) { $pdo->rollBack(); responder(409, ['error' => 'Ese pedido ya fue facturado.']); }
 
@@ -642,7 +1030,7 @@ try {
             $facturaId = (int)$pdo->lastInsertId();
             $finalFolio = folioFactura($facturaId);
             $pdo->prepare('UPDATE FACTURA SET FOLIO = ? WHERE ID_FACTURA = ?')->execute([$finalFolio, $facturaId]);
-            $pdo->prepare("UPDATE PEDIDOS SET ESTADO_PEDIDO = 'FACTURADO' WHERE ID_PEDIDO = ?")->execute([$pedidoId]);
+            $pdo->prepare("UPDATE PEDIDOS SET ESTADO_PEDIDO = CASE WHEN ESTADO_PEDIDO = 'ENTREGADO' THEN 'ENTREGADO' ELSE 'FACTURADO' END WHERE ID_PEDIDO = ?")->execute([$pedidoId]);
 
             $stmt = $pdo->prepare(
                 "SELECT f.ID_FACTURA, f.FOLIO, f.ID_PEDIDO, f.FECHA_HORA_FACTURA, f.USO_CFDI, f.FORMA_PAGO, f.METODO_PAGO, f.CORREO_ENVIO, f.ESTADO_FACTURA,
@@ -676,12 +1064,36 @@ try {
         $facturaId = idDesdeFolio($folio, 'FAC-');
         if (!$facturaId) responder(422, ['error' => 'Folio de factura no válido.']);
 
-        $update = $pdo->prepare("UPDATE FACTURA SET ESTADO_FACTURA = 'CANCELADA' WHERE ID_FACTURA = ? AND ESTADO_FACTURA <> 'CANCELADA'");
-        $update->execute([$facturaId]);
-        if ($update->rowCount() < 1) {
-            $exists = $pdo->prepare('SELECT 1 FROM FACTURA WHERE ID_FACTURA = ? LIMIT 1');
-            $exists->execute([$facturaId]);
-            if (!$exists->fetch()) responder(404, ['error' => 'La factura no existe.']);
+        $pdo->beginTransaction();
+        try {
+            $buscarPedido = $pdo->prepare('SELECT ID_PEDIDO FROM FACTURA WHERE ID_FACTURA = ? LIMIT 1');
+            $buscarPedido->execute([$facturaId]);
+            $pedidoId = (int)$buscarPedido->fetchColumn();
+            if ($pedidoId <= 0) { $pdo->rollBack(); responder(404, ['error' => 'La factura no existe.']); }
+            $bloquearPedido = $pdo->prepare('SELECT ID_PEDIDO FROM PEDIDOS WHERE ID_PEDIDO = ? LIMIT 1 FOR UPDATE');
+            $bloquearPedido->execute([$pedidoId]);
+            if (!$bloquearPedido->fetch()) { $pdo->rollBack(); responder(404, ['error' => 'El pedido de la factura no existe.']); }
+            $stmt = $pdo->prepare('SELECT ID_FACTURA, ID_PEDIDO, ESTADO_FACTURA FROM FACTURA WHERE ID_FACTURA = ? LIMIT 1 FOR UPDATE');
+            $stmt->execute([$facturaId]);
+            $factura = $stmt->fetch();
+            if (!$factura) { $pdo->rollBack(); responder(404, ['error' => 'La factura no existe.']); }
+            if (strtoupper((string)$factura['ESTADO_FACTURA']) !== 'CANCELADA') {
+                $pdo->prepare("UPDATE FACTURA SET ESTADO_FACTURA = 'CANCELADA' WHERE ID_FACTURA = ?")->execute([$facturaId]);
+            }
+            // Si ya no existe una factura activa, el pedido vuelve a quedar disponible para facturar.
+            $pdo->prepare(
+                "UPDATE PEDIDOS p
+                 SET p.ESTADO_PEDIDO = 'CONFIRMADO'
+                 WHERE p.ID_PEDIDO = ? AND p.ESTADO_PEDIDO = 'FACTURADO'
+                   AND NOT EXISTS (
+                       SELECT 1 FROM FACTURA f
+                       WHERE f.ID_PEDIDO = p.ID_PEDIDO AND f.ESTADO_FACTURA <> 'CANCELADA'
+                   )"
+            )->execute([(int)$factura['ID_PEDIDO']]);
+            $pdo->commit();
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            throw $e;
         }
         responder(200, ['ok' => true, 'id' => folioFactura($facturaId), 'estado' => 'CANCELADA']);
     }
@@ -709,8 +1121,12 @@ try {
         $productoId = trim((string)($input['productoId'] ?? ''));
         $cantidad = filter_var($input['cantidad'] ?? null, FILTER_VALIDATE_INT);
         $costo = max(0, (float)($input['costoUnitario'] ?? 0));
+        $fechaEntregaOC = trim((string)($input['fechaEntrega'] ?? ''));
         if ($proveedorId <= 0 || $productoId === '' || !$cantidad || $cantidad < 1) {
             responder(422, ['error' => 'Completa proveedor, producto y cantidad de la orden.']);
+        }
+        if ($fechaEntregaOC !== '' && !fechaISOValida($fechaEntregaOC)) {
+            responder(422, ['error' => 'La fecha de entrega de la orden no es válida.']);
         }
         $pdo->beginTransaction();
         try {
@@ -725,7 +1141,7 @@ try {
             $ins->execute([
                 $proveedorId,
                 (int)$admin['ID_USUARIO'],
-                ($input['fechaEntrega'] ?? '') ?: null,
+                $fechaEntregaOC ?: null,
                 trim((string)($input['condiciones'] ?? 'CONTADO')) ?: 'CONTADO',
                 trim((string)($input['moneda'] ?? 'MXN')) ?: 'MXN',
                 trim((string)($input['observaciones'] ?? '')) ?: null,
@@ -758,6 +1174,12 @@ try {
         $ocId = idDesdeFolio((string)($input['id'] ?? $_GET['id'] ?? ''), 'OC-');
         $estado = strtoupper(trim((string)($input['estado'] ?? '')));
         $permitidos = ['BORRADOR','CONFIRMADA','RECIBIDA','CANCELADA'];
+        $transiciones = [
+            'BORRADOR' => ['CONFIRMADA','CANCELADA'],
+            'CONFIRMADA' => ['RECIBIDA','CANCELADA'],
+            'RECIBIDA' => [],
+            'CANCELADA' => [],
+        ];
         if (!$ocId || !in_array($estado, $permitidos, true)) responder(422, ['error' => 'Orden o estado no válido.']);
         $pdo->beginTransaction();
         try {
@@ -765,11 +1187,15 @@ try {
             $stmt->execute([$ocId]);
             $oc = $stmt->fetch();
             if (!$oc) { $pdo->rollBack(); responder(404, ['error' => 'La orden no existe.']); }
-            $estadoActual = $oc['ESTADO_ORDEN'];
+            $estadoActual = strtoupper((string)$oc['ESTADO_ORDEN']);
             if ($estadoActual !== $estado) {
+                if (!in_array($estado, $transiciones[$estadoActual] ?? [], true)) {
+                    $pdo->rollBack();
+                    responder(409, ['error' => "No se puede cambiar una orden de $estadoActual a $estado."]);
+                }
                 $pdo->prepare("UPDATE ORDENES_COMPRA SET ESTADO_ORDEN = ?, FECHA_CONFIRMACION = CASE WHEN ? = 'CONFIRMADA' AND FECHA_CONFIRMACION IS NULL THEN NOW() ELSE FECHA_CONFIRMACION END WHERE ID_ORDEN_COMPRA = ?")->execute([$estado, $estado, $ocId]);
-                // Al recibir, sumar stock una sola vez.
-                if ($estado === 'RECIBIDA' && $estadoActual !== 'RECIBIDA' && !empty($oc['ID_PRODUCTO'])) {
+                // RECIBIDA es terminal: el stock se suma una sola vez al confirmar la recepción.
+                if ($estadoActual === 'CONFIRMADA' && $estado === 'RECIBIDA' && !empty($oc['ID_PRODUCTO'])) {
                     $pdo->prepare('UPDATE PRODUCTO SET STOCK = STOCK + ? WHERE ID_PRODUCTO = ?')->execute([(int)$oc['CANTIDAD'], $oc['ID_PRODUCTO']]);
                 }
             }

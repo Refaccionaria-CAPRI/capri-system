@@ -7,7 +7,7 @@
 <link rel="stylesheet" href="../css/styles.css">
 </head>
 <body class="cart-page">
-<header class="cart-page-header"><a class="brand" href="../index.html"><div class="brand-badge">C</div><span>Capri<small> Carrito y pedido</small></span></a><div class="cart-header-actions"><div class="session-indicator hidden"><span><strong data-session-name></strong><small data-session-role></small></span><button type="button" onclick="cerrarSesionAdmin()">Cerrar sesión</button></div><a class="btn btn-outline" href="catalogo.html">Seguir comprando</a></div></header>
+<header class="cart-page-header"><a class="brand" href="../index.html"><div class="brand-badge">C</div><span>Capri<small> Carrito y pedido</small></span></a><div class="cart-header-actions"><div class="session-indicator hidden"><span><strong data-session-name></strong><small data-session-role></small></span><a class="client-orders-link hidden" href="../index.html?pedidos=1">Mis pedidos</a><button type="button" onclick="cerrarSesionAdmin()">Cerrar sesión</button></div><a class="btn btn-outline" href="catalogo.html">Seguir comprando</a></div></header>
 <main class="cart-page-main">
 <div id="pedido-confirmado" class="window-panel hidden order-confirmation"><h2>Pedido registrado</h2><p>Tu pedido se guardó correctamente.</p><a class="btn btn-primary" href="catalogo.html">Volver al catálogo</a></div>
 
@@ -23,29 +23,30 @@
         </div>
         <div class="window-panel">
           <h3>Datos Completos del Pedido</h3>
+          <form id="checkout-form" onsubmit="event.preventDefault();registrarPedidoCliente(this.querySelector('button[type=submit]'))">
           <div class="grid-2">
             <div class="form-group">
               <label>Nombre / Razón Social</label>
-              <input type="text" id="cli-nombre" value="Cliente Capri S.A.">
+              <input type="text" id="cli-nombre" placeholder="Tu nombre o razón social" autocomplete="name" maxlength="80" required>
             </div>
             <div class="form-group">
               <label>RFC</label>
-              <input type="text" id="cli-rfc" value="CAPR900101ABC">
+              <input type="text" id="cli-rfc" placeholder="RFC (opcional)" maxlength="13">
             </div>
           </div>
           <div class="grid-2">
             <div class="form-group">
               <label>Correo electrónico</label>
-              <input type="email" id="cli-correo" value="compras@clientecapri.mx">
+              <input type="email" id="cli-correo" placeholder="correo@ejemplo.com" autocomplete="email" maxlength="100" required>
             </div>
             <div class="form-group">
               <label>Teléfono</label>
-              <input type="text" id="cli-telefono" value="81 1234 5678">
+              <input type="tel" id="cli-telefono" placeholder="Teléfono de contacto" autocomplete="tel" maxlength="20" required>
             </div>
           </div>
           <div class="form-group">
             <label>Dirección de envío</label>
-            <textarea id="cli-direccion" rows="2">Av. Industrial 500, Col. Centro, Monterrey, N.L.</textarea>
+            <textarea id="cli-direccion" rows="2" placeholder="Calle, número, colonia, ciudad..." maxlength="500" required></textarea>
           </div>
           <div class="grid-2">
             <div class="form-group">
@@ -63,9 +64,10 @@
           </div>
           <div class="form-group">
             <label>Observaciones del pedido</label>
-            <textarea id="cli-observaciones" rows="2" placeholder="Ej. Entregar en bodega 3..."></textarea>
+            <textarea id="cli-observaciones" rows="2" placeholder="Ej. Entregar en bodega 3..." maxlength="1000"></textarea>
           </div>
-          <button class="btn btn-primary" style="width:100%;" onclick="registrarPedidoCliente()">Confirmar Pedido y Guardar en Almacén</button>
+          <button class="btn btn-primary" style="width:100%;" type="submit">Confirmar Pedido y Guardar en Almacén</button>
+          </form>
         </div>
       </div>
     </section>

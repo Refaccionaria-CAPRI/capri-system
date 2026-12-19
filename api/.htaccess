@@ -1,0 +1,7 @@
+# Bloquea el acceso web a la configuración local.
+<Files "config.local.php">
+  Require all denied
+</Files>
+<Files "config.example.php">
+  Require all denied
+</Files>

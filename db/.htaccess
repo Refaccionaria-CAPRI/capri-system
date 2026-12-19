@@ -1,0 +1,2 @@
+# Los scripts SQL no deben servirse por HTTP.
+Require all denied

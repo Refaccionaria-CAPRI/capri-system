@@ -1,6 +1,5 @@
 ﻿// ===================== ALMACENES DE DATOS =====================
 const DB = {
-  usuarios: [{ user: 'admin', pass: '1234' }],
   productos: [
     { id: 'P001', nombre: 'Bomba de agua 1HP', categoria: 'Bombas', marca: 'Capri', modelo: 'BA-100', caracteristicas: '125W, 110V, monofásica', costo: 850, precio: 1200, stock: 15, stockMin: 4, proveedorId: 'PR01' },
     { id: 'P002', nombre: 'Filtro de sedimentos 10"', categoria: 'Filtros', marca: 'AquaPure', modelo: 'FS-10', caracteristicas: 'Polipropileno, rosca 3/4"', costo: 210, precio: 350, stock: 42, stockMin: 10, proveedorId: 'PR03' },
@@ -54,6 +53,31 @@ let carrito = JSON.parse(localStorage.getItem('capri-carrito') || '[]');
 let adminAutenticado = false;
 let usuarioActivo = null;
 let apiConectada = false;
+let csrfToken = null;
+let operacionPedidoEnCurso = false;
+let operacionFacturaEnCurso = false;
+let operacionOCEnCurso = false;
+const erroresCargaColeccion = {};
+
+const TRANSICIONES_PEDIDO = {
+  PENDIENTE: ['CONFIRMADO', 'CANCELADO'],
+  CONFIRMADO: ['ENTREGADO', 'CANCELADO'],
+  FACTURADO: ['ENTREGADO', 'CANCELADO'],
+  ENTREGADO: [],
+  CANCELADO: []
+};
+const ETIQUETAS_ESTADO_PEDIDO = {
+  PENDIENTE: 'Pendiente',
+  CONFIRMADO: 'Confirmado',
+  FACTURADO: 'Facturado',
+  ENTREGADO: 'Entregado',
+  CANCELADO: 'Cancelado'
+};
+const ETIQUETAS_ACCION_PEDIDO = {
+  CONFIRMADO: 'Confirmar pedido',
+  ENTREGADO: 'Marcar entregado',
+  CANCELADO: 'Cancelar pedido'
+};
 const FOTO_PERFIL_DEFAULT = 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"%3E%3Crect width="96" height="96" rx="48" fill="%233f3f46"/%3E%3Ccircle cx="48" cy="35" r="17" fill="%23a1a1aa"/%3E%3Cpath d="M16 88c2-20 14-30 32-30s30 10 32 30" fill="%23a1a1aa"/%3E%3C/svg%3E';
 const API_URL = window.location.pathname.split('/').includes('pages') ? '../api/index.php' : 'api/index.php';
 const indiceImagenProducto = {};
@@ -240,23 +264,74 @@ function fechaHoy() {
   return new Date().toISOString().split('T')[0];
 }
 
-async function solicitarAPI(ruta, datos, metodo = 'GET', parametros = {}) {
-  const opciones = { method: metodo, credentials: 'same-origin', headers: {} };
-  if (datos) {
-    opciones.headers['Content-Type'] = 'application/json';
-    opciones.body = JSON.stringify(datos);
+async function obtenerCsrfToken(forzar = false) {
+  if (csrfToken && !forzar) return csrfToken;
+  const response = await fetch(`${API_URL}?ruta=session`, {
+    credentials: 'same-origin',
+    headers: { 'Accept': 'application/json' }
+  });
+  let data;
+  try {
+    data = await response.json();
+  } catch (_) {
+    throw new Error('La API devolvió una respuesta de sesión no válida.');
   }
-  const query = new URLSearchParams({ ruta, ...parametros });
-  const response = await fetch(`${API_URL}?${query}`, opciones);
-  const resultado = await response.json();
-  if (!response.ok) throw new Error(resultado.error || 'No se pudo completar la solicitud.');
-  return resultado;
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    throw new Error('La API devolvió una respuesta de sesión no válida.');
+  }
+  if (!response.ok) throw new Error(data.error || 'No se pudo preparar la sesión segura.');
+  if (typeof data.csrfToken !== 'string' || data.csrfToken === '') {
+    throw new Error('La API no proporcionó un token CSRF válido.');
+  }
+  csrfToken = data.csrfToken;
+  return csrfToken;
+}
+
+async function solicitarAPI(ruta, datos, metodo = 'GET', parametros = {}) {
+  const metodoNormal = String(metodo || 'GET').toUpperCase();
+  const esMutacion = !['GET', 'HEAD'].includes(metodoNormal);
+  const ejecutar = async () => {
+    const opciones = { method: metodoNormal, credentials: 'same-origin', headers: {} };
+    if (datos) {
+      opciones.headers['Content-Type'] = 'application/json';
+      opciones.body = JSON.stringify(datos);
+    }
+    if (esMutacion) {
+      if (!csrfToken) await obtenerCsrfToken();
+      opciones.headers['X-CSRF-Token'] = csrfToken || '';
+    }
+    const query = new URLSearchParams({ ruta, ...parametros });
+    const response = await fetch(`${API_URL}?${query}`, opciones);
+    const texto = await response.text();
+    let resultado;
+    try {
+      resultado = texto ? JSON.parse(texto) : {};
+    } catch (_) {
+      throw new Error('La API devolvió una respuesta no válida.');
+    }
+    if (!resultado || typeof resultado !== 'object' || Array.isArray(resultado)) {
+      throw new Error('La API devolvió una respuesta no válida.');
+    }
+    return { response, resultado };
+  };
+  let salida = await ejecutar();
+  if (salida.response.status === 419 && esMutacion) {
+    await obtenerCsrfToken(true);
+    salida = await ejecutar();
+  }
+  if (!salida.response.ok) {
+    const error = new Error(salida.resultado.error || 'No se pudo completar la solicitud.');
+    error.status = salida.response.status;
+    throw error;
+  }
+  return salida.resultado;
 }
 
 async function cargarDatosMariaDB() {
   let rol = '';
   try {
     const sesion = await solicitarAPI('session');
+    if (sesion.csrfToken) csrfToken = sesion.csrfToken;
     if (sesion.authenticated) rol = sesion.rol || '';
   } catch (_) { /* La sesión pública no impide mostrar el catálogo. */ }
   const [catalogos, inventario] = await Promise.all([
@@ -267,7 +342,7 @@ async function cargarDatosMariaDB() {
   DB.metodosPago = catalogos.metodosPago?.length ? catalogos.metodosPago : DB.metodosPago;
   DB.proveedores = catalogos.proveedores?.length ? catalogos.proveedores : (inventario.proveedores || DB.proveedores);
   DB.productos = inventario.productos || DB.productos;
-  DB.facturas = DB.facturas.filter(f => !f.esMuestra);
+  DB.facturas = [];
   apiConectada = true;
   const avisoLogin = document.getElementById('login-hint');
   if (avisoLogin) avisoLogin.textContent = 'Acceso con la base de datos MariaDB.';
@@ -277,7 +352,9 @@ async function cargarColeccion(ruta, claveRespuesta, claveDB = claveRespuesta) {
   try {
     const respuesta = await solicitarAPI(ruta);
     DB[claveDB] = respuesta[claveRespuesta] || [];
+    delete erroresCargaColeccion[ruta];
   } catch (error) {
+    erroresCargaColeccion[ruta] = error.message;
     console.warn(`No se pudo cargar ${ruta}:`, error.message);
   }
 }
@@ -301,8 +378,12 @@ async function cargarColeccionesAPI() {
 
 // ===================== NAVEGACIÓN / LOGIN =====================
 function irCliente(winId) {
-  if (winId === 'cli-catalogo' && !document.getElementById('catalogo-grid-cli')) {
+  if (winId === 'cli-catalogo') {
     navegarCatalogo();
+    return;
+  }
+  if (winId === 'cli-carrito') {
+    abrirCarrito();
     return;
   }
   document.getElementById('pantalla-login').classList.add('hidden');
@@ -311,10 +392,13 @@ function irCliente(winId) {
   actualizarPanelCuenta();
 
   document.querySelectorAll('.win-cliente').forEach(el => el.classList.add('hidden'));
-  document.getElementById('win-' + winId).classList.remove('hidden');
+  const ventana = document.getElementById('win-' + winId);
+  if (ventana) ventana.classList.remove('hidden');
   document.querySelectorAll('#vista-cliente .sub-nav button').forEach(b => {
     b.classList.toggle('active', b.id === 'btn-' + winId);
   });
+  if (winId === 'cli-pedidos') renderMisPedidos();
+  if (winId === 'cli-perfil') cargarPerfilCliente();
 }
 
 function seleccionarHerramienta(winId) {
@@ -373,35 +457,235 @@ function actualizarIndicadoresSesion() {
     if (roleLabel) roleLabel.textContent = usuarioActivo?.rol === 'ADMIN' ? 'Administrador' : 'Cliente';
   });
   document.querySelectorAll('.session-login-trigger').forEach(button => button.classList.toggle('hidden', autenticado));
+  document.querySelectorAll('.client-orders-link').forEach(link => {
+    link.classList.toggle('hidden', usuarioActivo?.rol !== 'CLIENTE');
+  });
+  document.querySelectorAll('.customer-account-link').forEach(link => {
+    link.classList.toggle('hidden', usuarioActivo?.rol !== 'CLIENTE');
+  });
 }
 
 function guardarSesionActiva() {
+  // La sesión vive únicamente en la cookie HttpOnly del servidor.
+  localStorage.removeItem('capri-session');
+}
+
+function mostrarAvisoModoDemo() {
+  if (document.getElementById('aviso-modo-demo')) return;
+  const banner = document.createElement('div');
+  banner.id = 'aviso-modo-demo';
+  banner.className = 'demo-banner';
+  banner.setAttribute('role', 'alert');
+  banner.innerHTML = '<strong>Sin conexión con MariaDB.</strong> Solo se muestra un catálogo de ejemplo de lectura. No se pueden iniciar sesión, registrar pedidos, facturar ni administrar el sistema.';
+  document.body.prepend(banner);
+  const avisoLogin = document.getElementById('login-hint');
+  if (avisoLogin) avisoLogin.textContent = 'Sin conexión con MariaDB: el inicio de sesión no está disponible.';
+}
+
+function aplicarDatosSesion(sesion) {
+  if (!sesion?.rol) return false;
+  usuarioActivo = {
+    nombre: sesion.usuario || sesion.nombre || 'Cliente Capri',
+    email: sesion.email || '',
+    rol: sesion.rol,
+    telefono: sesion.telefono || '',
+    direccion: sesion.direccion || '',
+    rfc: sesion.rfc || '',
+    foto: localStorage.getItem('capri-profile-photo') || FOTO_PERFIL_DEFAULT
+  };
+  adminAutenticado = sesion.rol === 'ADMIN';
+  if (sesion.csrfToken) csrfToken = sesion.csrfToken;
+  return true;
+}
+
+function precargarDatosPedido() {
   if (!usuarioActivo) return;
-  if (apiConectada) {
-    localStorage.removeItem('capri-session');
+  const nombre = document.getElementById('cli-nombre');
+  const correo = document.getElementById('cli-correo');
+  const telefono = document.getElementById('cli-telefono');
+  const direccion = document.getElementById('cli-direccion');
+  const rfc = document.getElementById('cli-rfc');
+  if (nombre && !nombre.value) nombre.value = usuarioActivo.nombre || '';
+  if (correo && !correo.value) correo.value = usuarioActivo.email || '';
+  if (telefono && !telefono.value) telefono.value = usuarioActivo.telefono || '';
+  if (direccion && !direccion.value) direccion.value = usuarioActivo.direccion || '';
+  if (rfc && !rfc.value) rfc.value = usuarioActivo.rfc || '';
+}
+
+function poblarFormularioPerfil() {
+  if (!usuarioActivo) return;
+  const nombre = document.getElementById('perfil-nombre');
+  const email = document.getElementById('perfil-email');
+  const telefono = document.getElementById('perfil-telefono');
+  const direccion = document.getElementById('perfil-direccion');
+  const rfc = document.getElementById('perfil-rfc');
+  if (nombre) nombre.value = usuarioActivo.nombre || '';
+  if (email) email.value = usuarioActivo.email || '';
+  if (telefono) telefono.value = usuarioActivo.telefono || '';
+  if (direccion) direccion.value = usuarioActivo.direccion || '';
+  if (rfc) rfc.value = usuarioActivo.rfc || '';
+}
+
+function mostrarEstadoPerfil(mensaje, error = false) {
+  const estado = document.getElementById('perfil-status');
+  if (!estado) return;
+  estado.textContent = mensaje;
+  estado.classList.toggle('pill-red', error);
+}
+
+async function cargarPerfilCliente() {
+  const estado = document.getElementById('perfil-status');
+  if (usuarioActivo?.rol !== 'CLIENTE') {
+    if (estado) estado.textContent = usuarioActivo
+      ? 'El perfil está disponible únicamente para cuentas de cliente.'
+      : 'Inicia sesión con una cuenta de cliente para consultar o editar tu perfil.';
     return;
   }
-  localStorage.setItem('capri-session', JSON.stringify({ nombre: usuarioActivo.nombre, email: usuarioActivo.email || '', rol: usuarioActivo.rol }));
+  if (!apiConectada) {
+    if (estado) estado.textContent = 'El perfil no está disponible en modo de demostración.';
+    poblarFormularioPerfil();
+    return;
+  }
+  try {
+    const respuesta = await solicitarAPI('perfil');
+    const perfil = respuesta.perfil || {};
+    usuarioActivo = {
+      ...usuarioActivo,
+      nombre: perfil.nombre || usuarioActivo.nombre,
+      email: perfil.email || usuarioActivo.email,
+      telefono: perfil.telefono || '',
+      direccion: perfil.direccion || '',
+      rfc: perfil.rfc || ''
+    };
+    poblarFormularioPerfil();
+    actualizarPanelCuenta();
+    precargarDatosPedido();
+  } catch (error) {
+    console.warn('No se pudo cargar el perfil:', error.message);
+    if (estado) estado.textContent = `No se pudo cargar el perfil: ${error.message}`;
+    poblarFormularioPerfil();
+  }
+}
+
+async function guardarPerfilCliente(event) {
+  event.preventDefault();
+  if (!apiConectada || usuarioActivo?.rol !== 'CLIENTE') {
+    mostrarEstadoPerfil('Inicia sesión con una cuenta de cliente para guardar cambios.', true);
+    return;
+  }
+  const formulario = event.currentTarget;
+  const boton = formulario.querySelector('button[type="submit"]');
+  if (boton) boton.disabled = true;
+  try {
+    const respuesta = await solicitarAPI('perfil', {
+      nombre: document.getElementById('perfil-nombre').value.trim(),
+      telefono: document.getElementById('perfil-telefono').value.trim(),
+      direccion: document.getElementById('perfil-direccion').value.trim(),
+      rfc: document.getElementById('perfil-rfc').value.trim()
+    }, 'PATCH');
+    const perfil = respuesta.perfil;
+    if (!perfil) throw new Error('La API no confirmó la actualización del perfil.');
+    usuarioActivo = {
+      ...usuarioActivo,
+      nombre: perfil.nombre,
+      email: perfil.email || usuarioActivo.email,
+      telefono: perfil.telefono || '',
+      direccion: perfil.direccion || '',
+      rfc: perfil.rfc || ''
+    };
+    poblarFormularioPerfil();
+    actualizarPanelCuenta();
+    precargarDatosPedido();
+    mostrarEstadoPerfil('Perfil actualizado.');
+  } catch (error) {
+    mostrarEstadoPerfil(error.message, true);
+  } finally {
+    if (boton) boton.disabled = false;
+  }
+}
+
+async function cambiarPasswordCliente(event) {
+  event.preventDefault();
+  if (!apiConectada || usuarioActivo?.rol !== 'CLIENTE') {
+    mostrarEstadoPerfil('Inicia sesión con una cuenta de cliente para cambiar tu contraseña.', true);
+    return;
+  }
+  const formulario = event.currentTarget;
+  const actual = document.getElementById('perfil-password-actual').value;
+  const nueva = document.getElementById('perfil-password-nueva').value;
+  const confirmar = document.getElementById('perfil-password-confirmar').value;
+  if (nueva !== confirmar) {
+    mostrarEstadoPerfil('La confirmación no coincide con la nueva contraseña.', true);
+    return;
+  }
+  const boton = formulario.querySelector('button[type="submit"]');
+  if (boton) boton.disabled = true;
+  try {
+    const respuesta = await solicitarAPI('password', { actual, nueva }, 'PATCH');
+    if (!respuesta.ok) throw new Error('La API no confirmó el cambio de contraseña.');
+    if (respuesta.csrfToken) csrfToken = respuesta.csrfToken;
+    formulario.reset();
+    mostrarEstadoPerfil('Contraseña actualizada.');
+  } catch (error) {
+    mostrarEstadoPerfil(error.message, true);
+  } finally {
+    if (boton) boton.disabled = false;
+  }
+}
+
+async function renderMisPedidos() {
+  const contenedor = document.getElementById('cli-mis-pedidos');
+  if (!contenedor) return;
+  if (usuarioActivo?.rol !== 'CLIENTE') {
+    contenedor.innerHTML = usuarioActivo
+      ? '<p>El historial de pedidos está disponible únicamente para cuentas de cliente.</p>'
+      : '<p>Inicia sesión con una cuenta de cliente para consultar tus pedidos.</p><a class="btn btn-primary" href="index.html?login=1">Iniciar sesión</a>';
+    return;
+  }
+  if (!apiConectada) {
+    contenedor.textContent = 'El historial de pedidos no está disponible en modo de demostración.';
+    return;
+  }
+  contenedor.textContent = 'Cargando tus pedidos...';
+  try {
+    const respuesta = await solicitarAPI('mis-pedidos');
+    DB.pedidos = Array.isArray(respuesta.pedidos) ? respuesta.pedidos : [];
+    if (!DB.pedidos.length) {
+      contenedor.innerHTML = '<p>Aún no tienes pedidos registrados.</p>';
+      return;
+    }
+    contenedor.innerHTML = DB.pedidos.map(pedido => {
+      const estado = String(pedido.estado || 'PENDIENTE').toUpperCase();
+      const claseEstado = estado === 'CANCELADO' ? 'pill-red' : (estado === 'ENTREGADO' || estado === 'FACTURADO' ? 'pill-ok' : 'pill-warn');
+      const partidas = Array.isArray(pedido.items) ? pedido.items : [];
+      const detalle = partidas.length
+        ? `<details class="order-lines"><summary>Ver ${partidas.length} ${partidas.length === 1 ? 'partida' : 'partidas'}</summary><ul>${partidas.map(item => `<li>${escaparHTML(item.nombre || item.id)} × ${Number(item.cantidad || 0)} · ${formatearMonedaFactura(item.importe)}</li>`).join('')}</ul></details>`
+        : '<span>Sin partidas</span>';
+      return `<article class="invoice-result-card">
+        <div class="invoice-result-heading"><strong>${escaparHTML(pedido.id)}</strong><span>${escaparHTML(pedido.fecha)}</span></div>
+        <p><strong>Estado:</strong> <span class="pill ${claseEstado}">${escaparHTML(ETIQUETAS_ESTADO_PEDIDO[estado] || estado)}</span></p>
+        <p><strong>Entrega:</strong> ${escaparHTML(pedido.fechaEntrega || 'Por confirmar')} · <strong>Pago:</strong> ${escaparHTML(pedido.metodoPago || 'Por confirmar')}</p>
+        ${detalle}
+        <p><strong>Total:</strong> ${formatearMonedaFactura(pedido.total)}</p>
+      </article>`;
+    }).join('');
+  } catch (error) {
+    contenedor.innerHTML = `<p role="alert">No se pudo cargar el historial: ${escaparHTML(error.message)}</p>`;
+  }
 }
 
 async function restaurarSesion() {
-  let sesion = null;
-  if (apiConectada) {
-    try {
-      const respuesta = await solicitarAPI('session');
-      if (respuesta.authenticated) sesion = respuesta;
-      localStorage.removeItem('capri-session');
-    } catch (error) {
-      console.warn('No se pudo recuperar la sesión Capri:', error.message);
-    }
-  } else {
-    try { sesion = JSON.parse(localStorage.getItem('capri-session') || 'null'); }
-    catch (_) { localStorage.removeItem('capri-session'); }
+  if (!apiConectada) return;
+  try {
+    const respuesta = await solicitarAPI('session');
+    if (respuesta.csrfToken) csrfToken = respuesta.csrfToken;
+    if (!aplicarDatosSesion(respuesta)) return;
+  } catch (error) {
+    console.warn('No se pudo recuperar la sesión Capri:', error.message);
+    return;
   }
-  if (!sesion?.rol) return;
-  usuarioActivo = { nombre: sesion.usuario || sesion.nombre || 'Cliente Capri', email: sesion.email || '', rol: sesion.rol, foto: localStorage.getItem('capri-profile-photo') || FOTO_PERFIL_DEFAULT };
-  adminAutenticado = sesion.rol === 'ADMIN';
   actualizarPanelCuenta();
+  precargarDatosPedido();
   if (adminAutenticado && document.getElementById('vista-admin')) {
     document.getElementById('vista-cliente')?.classList.add('hidden');
     document.getElementById('vista-admin').classList.remove('hidden');
@@ -488,33 +772,35 @@ function cambiarPestanaLogin(pestana) {
 
 async function registrarCliente(event) {
   event.preventDefault();
+  if (!apiConectada) {
+    toast('Sin conexión con MariaDB no es posible crear cuentas.');
+    return;
+  }
   const nombre = document.getElementById('reg-nombre').value.trim();
   const email = document.getElementById('reg-email').value.trim().toLowerCase();
   const password = document.getElementById('reg-password').value;
-  if (apiConectada) {
-    try {
-      await solicitarAPI('clientes', { nombre, email, password }, 'POST');
-    } catch (error) {
-      toast(error.message);
-      return;
-    }
+  const boton = event.target.querySelector('button[type="submit"]');
+  if (boton) boton.disabled = true;
+  try {
+    const respuesta = await solicitarAPI('clientes', { nombre, email, password }, 'POST');
+    if (respuesta.csrfToken) csrfToken = respuesta.csrfToken;
     event.target.reset();
-    usuarioActivo = { nombre, email, rol: 'CLIENTE', foto: localStorage.getItem('capri-profile-photo') || FOTO_PERFIL_DEFAULT };
+    usuarioActivo = {
+      nombre: respuesta.nombre || nombre, email: respuesta.email || email, rol: 'CLIENTE',
+      telefono: '', direccion: '', rfc: '',
+      foto: localStorage.getItem('capri-profile-photo') || FOTO_PERFIL_DEFAULT
+    };
     cerrarLogin();
     actualizarPanelCuenta();
-    toast('Cuenta de cliente guardada en MariaDB.');
-    return;
+    precargarDatosPedido();
+    await cargarColeccionesAPI();
+    refrescarTodo();
+    toast('Cuenta de cliente creada en MariaDB.');
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    if (boton) boton.disabled = false;
   }
-  if (DB.clientes.some(cliente => cliente.email === email)) {
-    toast('Ya existe una cuenta con ese correo.');
-    return;
-  }
-  DB.clientes.push({ nombre, email, password });
-  usuarioActivo = { nombre, email, rol: 'CLIENTE', foto: localStorage.getItem('capri-profile-photo') || FOTO_PERFIL_DEFAULT };
-  event.target.reset();
-  cerrarLogin();
-  actualizarPanelCuenta();
-  toast('Cuenta de cliente creada correctamente.');
 }
 
 function volverAlCliente() {
@@ -592,77 +878,98 @@ function cerrarCarritoSiFondo(event) {
 }
 
 async function verificarAccesoAdmin() {
-  const u = document.getElementById('adm-usuario').value.trim();
-  const p = document.getElementById('adm-password').value.trim();
-  let sesion;
-  if (apiConectada) {
-    try {
-      sesion = await solicitarAPI('login', { usuario: u, password: p }, 'POST');
-      usuarioActivo = { nombre: sesion.usuario || u, rol: sesion.rol || 'ADMIN', foto: localStorage.getItem('capri-profile-photo') || FOTO_PERFIL_DEFAULT };
-    } catch (error) {
-      toast(error.message);
-      return;
-    }
-    if (sesion.rol === 'CLIENTE') {
-      usuarioActivo = { nombre: sesion.usuario || u, email: sesion.email || u, rol: 'CLIENTE', foto: localStorage.getItem('capri-profile-photo') || FOTO_PERFIL_DEFAULT };
-      adminAutenticado = false;
-      cerrarLogin();
-      actualizarPanelCuenta();
-      irCliente('cli-inicio');
-      toast('Bienvenido, ' + usuarioActivo.nombre + '.');
-      return;
-    }
-    adminAutenticado = true;
-    cerrarLogin();
-    actualizarPanelCuenta();
-    window.location.href = 'dashboard.html';
-    toast('Acceso concedido. Sesión segura con MariaDB.');
+  if (!apiConectada) {
+    toast('Sin conexión con MariaDB no es posible iniciar sesión.');
     return;
   }
-  const cliente = DB.clientes.find(x => x.email === u.toLowerCase() && x.password === p);
-  if (cliente) {
-    usuarioActivo = { nombre: cliente.nombre, email: cliente.email, rol: 'CLIENTE', foto: localStorage.getItem('capri-profile-photo') || FOTO_PERFIL_DEFAULT };
-    adminAutenticado = false;
+  const u = document.getElementById('adm-usuario').value.trim();
+  const p = document.getElementById('adm-password').value;
+  let sesion;
+  try {
+    sesion = await solicitarAPI('login', { usuario: u, password: p }, 'POST');
+    aplicarDatosSesion(sesion);
+  } catch (error) {
+    toast(error.message);
+    return;
+  }
+  if (sesion.rol === 'CLIENTE') {
     cerrarLogin();
     actualizarPanelCuenta();
-    irCliente('cli-inicio');
+    precargarDatosPedido();
+    await cargarPerfilCliente();
+    await cargarColeccionesAPI();
+    refrescarTodo();
+    const destino = new URLSearchParams(window.location.search).get('pedidos') === '1' ? 'cli-pedidos' : 'cli-inicio';
+    irCliente(destino);
     toast('Bienvenido, ' + usuarioActivo.nombre + '.');
     return;
   }
-  const ok = DB.usuarios.some(x => x.user === u && x.pass === p);
-  if (!ok) {
-    toast('Credenciales inválidas');
-    return;
-  }
   adminAutenticado = true;
-  usuarioActivo = { nombre: u, rol: 'ADMIN', foto: localStorage.getItem('capri-profile-photo') || FOTO_PERFIL_DEFAULT };
   cerrarLogin();
   actualizarPanelCuenta();
   window.location.href = 'dashboard.html';
-  toast('Acceso concedido. Bienvenido Admin.');
 }
 
 async function cerrarSesionAdmin() {
-  if (apiConectada) await solicitarAPI('logout', {}, 'POST').catch(() => {});
+  if (apiConectada) {
+    try {
+      await solicitarAPI('logout', {}, 'POST');
+    } catch (error) {
+      toast(`No se pudo cerrar la sesión en el servidor: ${error.message}`);
+      return;
+    }
+  }
+  csrfToken = null;
   toggleAccountPanel(false);
   cerrarConfiguraciones();
   usuarioActivo = null;
   adminAutenticado = false;
+  DB.pedidos = [];
+  DB.facturas = [];
+  DB.ordenesCompra = [];
+  DB.productos = DB.productos.filter(producto => producto.disponible !== false).map(producto => {
+    const { costo, stockMin, proveedorId, ...datosPublicos } = producto;
+    return datosPublicos;
+  });
+  DB.proveedores = [];
+  ['perfil-nombre', 'perfil-email', 'perfil-telefono', 'perfil-direccion', 'perfil-rfc',
+    'perfil-password-actual', 'perfil-password-nueva', 'perfil-password-confirmar',
+    'cli-nombre', 'cli-correo', 'cli-telefono', 'cli-direccion', 'cli-rfc'].forEach(id => {
+    const campo = document.getElementById(id);
+    if (campo) campo.value = '';
+  });
+  const estadoPerfil = document.getElementById('perfil-status');
+  if (estadoPerfil) estadoPerfil.textContent = '';
   localStorage.removeItem('capri-session');
+  const esDashboard = document.body.classList.contains('dashboard-page');
+  if (apiConectada && !esDashboard) {
+    try {
+      await cargarDatosMariaDB();
+    } catch (error) {
+      toast(`Sesión cerrada, pero no se pudo actualizar el catálogo: ${error.message}`);
+    }
+  }
   actualizarPanelCuenta();
-  if (document.getElementById('win-cli-inicio')) irCliente('cli-inicio');
-  else if (document.body.classList.contains('dashboard-page')) window.location.href = 'index.html';
-  toast('Sesión de administrador cerrada');
+  if (esDashboard) { window.location.href = 'index.html'; return; }
+  if (document.getElementById('win-cli-inicio')) {
+    refrescarTodo();
+    irCliente('cli-inicio');
+  } else {
+    actualizarCarritoUI();
+  }
+  toast('Sesión cerrada');
 }
 
 function irAdmin(winId) {
   if (!adminAutenticado) { mostrarLogin(); return; }
   document.querySelectorAll('.win-admin').forEach(el => el.classList.add('hidden'));
-  document.getElementById('win-' + winId).classList.remove('hidden');
+  const ventana = document.getElementById('win-' + winId);
+  if (ventana) ventana.classList.remove('hidden');
   document.querySelectorAll('#vista-admin .sub-nav button').forEach(b => {
     b.classList.toggle('active', b.id === 'btn-' + winId);
   });
   if (winId === 'adm-oc') actualizarCostoOC();
+  if (winId === 'adm-pedidos') renderTablaPedidos();
 }
 
 // ===================== CATÁLOGO =====================
@@ -739,20 +1046,101 @@ function renderTablaInventario() {
         const prov = DB.proveedores.find(x => x.id === p.proveedorId);
         const margen = p.precio > 0 ? Math.round(((p.precio - p.costo) / p.precio) * 100) : 0;
         return `<tr>
-          <td><strong>${p.id}</strong></td>
-          <td>${p.nombre}</td>
-          <td>${p.categoria}</td>
-          <td>${p.marca || '—'} / ${p.modelo || '—'}</td>
+          <td><strong>${escaparHTML(p.id)}</strong></td>
+          <td>${escaparHTML(p.nombre)}</td>
+          <td>${escaparHTML(p.categoria)}</td>
+          <td>${escaparHTML(p.marca || '—')} / ${escaparHTML(p.modelo || '—')}</td>
           <td>$${(p.costo || 0).toLocaleString()}</td>
           <td>$${p.precio.toLocaleString()}</td>
           <td>${margen}%</td>
           <td><span class="pill ${p.stock <= p.stockMin ? 'pill-warn' : 'pill-ok'}">${p.stock}</span></td>
           <td>${p.stockMin || 0}</td>
-          <td>${prov ? prov.nombre : '—'}</td>
+          <td>${prov ? escaparHTML(prov.nombre) : '—'}</td>
           <td><span class="pill ${p.disponible === false ? 'pill-warn' : 'pill-ok'}">${p.disponible === false ? 'Baja' : 'Activo'}</span></td>
         </tr>`;
       }).join('')}
     </tbody>`;
+}
+
+function renderTablaPedidos() {
+  const tabla = document.getElementById('tabla-pedidos');
+  if (!tabla) return;
+  const encabezado = `<thead><tr>
+    <th>Pedido</th><th>Fecha</th><th>Cliente y contacto</th><th>Detalle de partidas</th>
+    <th>Subtotal</th><th>IVA</th><th>Total</th><th>Estado</th><th>Acciones</th>
+  </tr></thead>`;
+  if (erroresCargaColeccion.pedidos) {
+    tabla.innerHTML = `${encabezado}<tbody><tr><td colspan="9" role="alert">No se pudieron cargar los pedidos: ${escaparHTML(erroresCargaColeccion.pedidos)}</td></tr></tbody>`;
+    return;
+  }
+  if (!DB.pedidos.length) {
+    tabla.innerHTML = `${encabezado}<tbody><tr><td colspan="9" style="color:var(--muted);">Sin pedidos registrados.</td></tr></tbody>`;
+    return;
+  }
+  const filas = DB.pedidos.map(pedido => {
+    const estado = String(pedido.estado || (pedido.facturado ? 'FACTURADO' : 'PENDIENTE')).toUpperCase();
+    const estadoClase = estado === 'CANCELADO' ? 'pill-red' : (estado === 'ENTREGADO' || estado === 'FACTURADO' ? 'pill-ok' : 'pill-warn');
+    const partidas = Array.isArray(pedido.items) ? pedido.items : [];
+    const detalle = partidas.length
+      ? `<details class="order-lines"><summary>${partidas.length} ${partidas.length === 1 ? 'partida' : 'partidas'}</summary><ul>${partidas.map(item => `<li>
+          <strong>${escaparHTML(item.nombre || item.id)}</strong> · SKU ${escaparHTML(item.id || '—')} · ${Number(item.cantidad || 0)} × ${formatearMonedaFactura(item.precioUnitario)}
+          ${Number(item.descuento || 0) ? ` · Descuento ${formatearMonedaFactura(item.descuento)}` : ''} · ${formatearMonedaFactura(item.importe)}
+        </li>`).join('')}</ul>${pedido.direccion ? `<p><strong>Envío:</strong> ${escaparHTML(pedido.direccion)}</p>` : ''}${pedido.observaciones ? `<p><strong>Observaciones:</strong> ${escaparHTML(pedido.observaciones)}</p>` : ''}</details>`
+      : '<span>Sin partidas disponibles</span>';
+    const transiciones = apiConectada
+      ? (TRANSICIONES_PEDIDO[estado] || []).filter(destino => destino !== 'CANCELADO' || !pedido.facturado)
+      : [];
+    const acciones = transiciones.length
+      ? transiciones.map(destino => `<button class="btn ${destino === 'CANCELADO' ? 'btn-danger' : 'btn-outline'} btn-sm" type="button" onclick="cambiarEstadoPedido('${escaparHTML(pedido.id)}','${destino}',this)">${escaparHTML(ETIQUETAS_ACCION_PEDIDO[destino] || destino)}</button>`).join(' ')
+      : '—';
+    const avisoFactura = estado === 'FACTURADO' && pedido.facturado
+      ? `<br><small>Cancela primero la factura ${escaparHTML(pedido.facturaId || '')} para cancelar este pedido.</small>`
+      : '';
+    const contacto = [pedido.correo, pedido.telefono, pedido.rfc].filter(Boolean).map(escaparHTML).join('<br>') || '—';
+    return `<tr>
+      <td><strong>${escaparHTML(pedido.id)}</strong><br><small>${escaparHTML(pedido.fechaEntrega || 'Entrega por confirmar')}</small></td>
+      <td>${escaparHTML(pedido.fecha)}</td>
+      <td>${escaparHTML(pedido.cliente)}<br><small>${contacto}</small></td>
+      <td>${detalle}</td>
+      <td>${formatearMonedaFactura(pedido.subtotal)}</td>
+      <td>${formatearMonedaFactura(pedido.iva)}</td>
+      <td><strong>${formatearMonedaFactura(pedido.total)}</strong></td>
+      <td><span class="pill ${estadoClase}">${escaparHTML(ETIQUETAS_ESTADO_PEDIDO[estado] || estado)}</span><br><small>${escaparHTML(pedido.metodoPago || '')}</small></td>
+      <td>${acciones}${avisoFactura}</td>
+    </tr>`;
+  }).join('');
+  tabla.innerHTML = `${encabezado}<tbody>${filas}</tbody>`;
+}
+
+async function cambiarEstadoPedido(id, estado, boton) {
+  if (!apiConectada || usuarioActivo?.rol !== 'ADMIN') {
+    toast('La gestión de pedidos requiere una sesión de administrador y conexión con MariaDB.');
+    return;
+  }
+  if (estado === 'CANCELADO' && !window.confirm(`¿Cancelar el pedido ${id}? Se repondrán las existencias de sus partidas.`)) return;
+  if (boton) boton.disabled = true;
+  try {
+    const respuesta = await solicitarAPI('pedidos', { id, estado }, 'PATCH');
+    if (!respuesta.pedido?.id) throw new Error('La API no confirmó el cambio de estado del pedido.');
+    const indice = DB.pedidos.findIndex(pedido => pedido.id === id);
+    if (indice >= 0) DB.pedidos[indice] = respuesta.pedido;
+    if (estado === 'CANCELADO') {
+      try {
+        const inventario = await solicitarAPI('productos', null, 'GET', { todos: '1' });
+        if (!Array.isArray(inventario.productos)) throw new Error('La API devolvió un inventario no válido.');
+        DB.productos = inventario.productos;
+      } catch (error) {
+        refrescarTodo();
+        toast(`Pedido cancelado, pero no se pudo actualizar el inventario en pantalla: ${error.message}`);
+        return;
+      }
+    }
+    refrescarTodo();
+    toast(`Pedido ${id}: ${ETIQUETAS_ESTADO_PEDIDO[estado] || estado}.`);
+  } catch (error) {
+    if (boton) boton.disabled = false;
+    toast(error.message);
+  }
 }
 
 // ===================== CARRITO / PEDIDO CLIENTE =====================
@@ -787,12 +1175,12 @@ function actualizarCarritoUI() {
   const total = subtotal + iva;
   const filas = carrito.map(i => `
     <div class="cart-item-row">
-      <div><strong>${i.nombre}</strong><div class="cart-item-price">$${i.precio.toLocaleString()} c/u</div></div>
+      <div><strong>${escaparHTML(i.nombre)}</strong><div class="cart-item-price">$${Number(i.precio || 0).toLocaleString()} c/u</div></div>
       <div class="cart-item-controls">
-        <button class="btn btn-outline btn-sm" onclick="cambiarCantidad('${i.id}', -1)" aria-label="Quitar una unidad">−</button>
-        <span>${i.cant}</span>
-        <button class="btn btn-outline btn-sm" onclick="cambiarCantidad('${i.id}', 1)" aria-label="Agregar una unidad">+</button>
-        <button class="btn btn-outline btn-sm cart-remove" onclick="quitarDelCarrito('${i.id}')" aria-label="Eliminar producto">×</button>
+        <button class="btn btn-outline btn-sm" onclick="cambiarCantidad('${escaparHTML(i.id)}', -1)" aria-label="Quitar una unidad">−</button>
+        <span>${Number(i.cant || 0)}</span>
+        <button class="btn btn-outline btn-sm" onclick="cambiarCantidad('${escaparHTML(i.id)}', 1)" aria-label="Agregar una unidad">+</button>
+        <button class="btn btn-outline btn-sm cart-remove" onclick="quitarDelCarrito('${escaparHTML(i.id)}')" aria-label="Eliminar producto">×</button>
       </div>
     </div>
   `).join('');
@@ -824,83 +1212,123 @@ function quitarDelCarrito(id) {
   actualizarCarritoUI();
 }
 
-async function registrarPedidoMariaDB() {
+function ocultarErrorPedido() {
+  const box = document.getElementById('pedido-error');
+  if (!box) return;
+  box.classList.add('hidden');
+  box.innerHTML = '';
+}
+
+function mostrarErrorPedido(mensaje) {
+  const box = document.getElementById('pedido-error');
+  if (box) {
+    const enPages = window.location.pathname.split('/').includes('pages');
+    const loginUrl = `${enPages ? '../index.html' : 'index.html'}?login=1`;
+    box.classList.remove('hidden');
+    box.innerHTML = `<strong>No se pudo registrar el pedido.</strong> ${escaparHTML(mensaje)}`
+      + (/inicia sesión/i.test(mensaje) ? ` <a href="${loginUrl}">Iniciar sesión</a>` : '');
+    box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+  toast(mensaje);
+}
+
+function renderConfirmacionPedido(pedido) {
+  const cont = document.getElementById('pedido-confirmado');
+  if (!cont) return;
+  const enPages = window.location.pathname.split('/').includes('pages');
+  const indexUrl = enPages ? '../index.html' : 'index.html';
+  const catalogoUrl = enPages ? 'catalogo.html' : 'pages/catalogo.html';
+  const items = Array.isArray(pedido.items) ? pedido.items : [];
+  const filas = items.map(item => `
+    <li><span>${escaparHTML(item.nombre || item.id)} × ${Number(item.cantidad || 0)}</span><strong>${formatearMonedaFactura(item.importe)}</strong></li>
+  `).join('');
+  const destinoMisPedidos = usuarioActivo?.rol === 'CLIENTE'
+    ? `${indexUrl}?pedidos=1`
+    : `${indexUrl}?login=1`;
+  cont.innerHTML = `
+    <h2>Pedido ${escaparHTML(pedido.id)} registrado</h2>
+    <p>Tu pedido se guardó correctamente. Guárdalo para cualquier aclaración.</p>
+    <div class="order-summary">
+      <p><strong>Folio:</strong> ${escaparHTML(pedido.id)} · <strong>Fecha:</strong> ${escaparHTML(pedido.fecha)}</p>
+      <p><strong>Entrega estimada:</strong> ${escaparHTML(pedido.fechaEntrega || 'Por confirmar')} · <strong>Pago:</strong> ${escaparHTML(pedido.metodoPago || 'Por confirmar')}</p>
+      <ul class="order-summary-items">${filas}</ul>
+      <div class="order-summary-totals">
+        <span>Subtotal: ${formatearMonedaFactura(pedido.subtotal)}</span>
+        <span>IVA: ${formatearMonedaFactura(pedido.iva)}</span>
+        <strong>Total: ${formatearMonedaFactura(pedido.total)}</strong>
+      </div>
+    </div>
+    <div class="order-confirm-actions">
+      <a class="btn btn-primary" href="${destinoMisPedidos}">${usuarioActivo?.rol === 'CLIENTE' ? 'Ver mis pedidos' : 'Iniciar sesión para ver mis pedidos'}</a>
+      <a class="btn btn-outline" href="${catalogoUrl}">Volver al catálogo</a>
+    </div>`;
+  cont.classList.remove('hidden');
+  document.getElementById('win-cli-carrito')?.classList.add('hidden');
+  cont.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+async function registrarPedidoMariaDB(datos) {
+  const resultado = await solicitarAPI('pedidos', datos, 'POST');
+  DB.pedidos.push(resultado.pedido);
+  return resultado.pedido;
+}
+
+async function registrarPedidoCliente(boton) {
+  if (operacionPedidoEnCurso) return;
+  ocultarErrorPedido();
+  if (!apiConectada) {
+    mostrarErrorPedido('Sin conexión con MariaDB no es posible registrar el pedido. No se guardó nada.');
+    return;
+  }
+  if (!carrito.length) { mostrarErrorPedido('Agrega al menos un producto al carrito.'); return; }
   const datos = {
-    cliente: document.getElementById('cli-nombre').value.trim() || 'Cliente Capri',
+    cliente: document.getElementById('cli-nombre').value.trim(),
     rfc: document.getElementById('cli-rfc').value.trim(),
     correo: document.getElementById('cli-correo').value.trim(),
     telefono: document.getElementById('cli-telefono').value.trim(),
     direccion: document.getElementById('cli-direccion').value.trim(),
     metodoPago: document.getElementById('cli-metodo-pago').value,
-    fechaEntrega: document.getElementById('cli-fecha-entrega').value || fechaHoy(),
+    fechaEntrega: document.getElementById('cli-fecha-entrega').value || '',
     observaciones: document.getElementById('cli-observaciones').value.trim(),
     items: carrito.map(item => ({ id: item.id, cant: item.cant }))
   };
+  if (!datos.cliente || !datos.correo || !datos.telefono || !datos.direccion) {
+    mostrarErrorPedido('Completa nombre, correo, teléfono y dirección de envío.');
+    return;
+  }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(datos.correo)) {
+    mostrarErrorPedido('Escribe un correo electrónico válido.');
+    return;
+  }
+  if (datos.rfc && !/^[A-ZÑ&0-9]{12,13}$/i.test(datos.rfc)) {
+    mostrarErrorPedido('El RFC debe tener 12 o 13 caracteres válidos.');
+    return;
+  }
+  if (datos.fechaEntrega && !/^\d{4}-\d{2}-\d{2}$/.test(datos.fechaEntrega)) {
+    mostrarErrorPedido('La fecha de entrega no es válida.');
+    return;
+  }
+  operacionPedidoEnCurso = true;
+  const textoOriginal = boton?.textContent || '';
+  if (boton) { boton.disabled = true; boton.textContent = 'Guardando pedido...'; }
   try {
-    const resultado = await solicitarAPI('pedidos', datos, 'POST');
-    DB.pedidos.push(resultado.pedido);
+    const pedido = await registrarPedidoMariaDB(datos);
     carrito = [];
     actualizarCarritoUI();
-    toast(`Pedido ${resultado.pedido.id} guardado en MariaDB.`);
     try {
       const inventario = await solicitarAPI('productos');
-      DB.productos = inventario.productos;
-      DB.proveedores = inventario.proveedores;
-    } catch (_) { /* El pedido ya quedó guardado; refrescar el inventario es opcional. */ }
-    if (!document.getElementById('vista-cliente')) {
-      document.getElementById('pedido-confirmado').classList.remove('hidden');
-      document.getElementById('win-cli-carrito').classList.add('hidden');
-      return;
+      if (Array.isArray(inventario.productos)) DB.productos = inventario.productos;
+    } catch (error) {
+      toast(`El pedido se guardó, pero el inventario no pudo actualizarse en pantalla: ${error.message}`);
     }
-    refrescarTodo();
-    irCliente('cli-elaborar');
+    renderConfirmacionPedido(pedido);
+    toast(`Pedido ${pedido.id} registrado.`);
   } catch (error) {
-    toast(error.message);
+    mostrarErrorPedido(error.message);
+  } finally {
+    operacionPedidoEnCurso = false;
+    if (boton) { boton.disabled = false; boton.textContent = textoOriginal || 'Confirmar Pedido'; }
   }
-}
-
-async function registrarPedidoCliente() {
-  if (!carrito.length) { toast('Agrega al menos un producto al carrito.'); return; }
-  if (apiConectada) {
-    await registrarPedidoMariaDB();
-    return;
-  }
-  const subtotal = carrito.reduce((s, i) => s + i.precio * i.cant, 0);
-  const iva = subtotal * 0.16;
-  const total = subtotal + iva;
-
-  const pedido = {
-    id: 'PED-' + String(DB.pedidos.length + 1).padStart(3, '0'),
-    fecha: fechaHoy(),
-    cliente: document.getElementById('cli-nombre').value.trim() || 'Cliente Capri',
-    rfc: document.getElementById('cli-rfc').value.trim() || 'CAPR900101ABC',
-    correo: document.getElementById('cli-correo').value.trim(),
-    telefono: document.getElementById('cli-telefono').value.trim(),
-    direccion: document.getElementById('cli-direccion').value.trim(),
-    metodoPago: document.getElementById('cli-metodo-pago').value,
-    fechaEntrega: document.getElementById('cli-fecha-entrega').value || fechaHoy(),
-    observaciones: document.getElementById('cli-observaciones').value.trim(),
-    items: carrito.map(i => ({ id: i.id, nombre: i.nombre, cant: i.cant, precio: i.precio })),
-    subtotal, iva, total,
-    facturado: false
-  };
-
-  carrito.forEach(i => {
-    const prod = DB.productos.find(p => p.id === i.id);
-    if (prod) prod.stock = Math.max(0, prod.stock - i.cant);
-  });
-
-  DB.pedidos.push(pedido);
-  carrito = [];
-  actualizarCarritoUI();
-  toast(`Pedido ${pedido.id} registrado correctamente.`);
-  if (!document.getElementById('vista-cliente')) {
-    document.getElementById('pedido-confirmado').classList.remove('hidden');
-    document.getElementById('win-cli-carrito').classList.add('hidden');
-    return;
-  }
-  refrescarTodo();
-  irCliente('cli-elaborar');
 }
 
 // ===================== FACTURACIÓN CLIENTE =====================
@@ -1062,51 +1490,27 @@ function formatearMonedaFactura(valor) {
 }
 
 async function elaborarFacturaCliente() {
+  if (!apiConectada) {
+    toast('El modo de demostración es de solo lectura; no se pueden elaborar facturas.');
+    return;
+  }
   const pedidoId = document.getElementById('cli-pedido-facturar').value;
   if (!pedidoId) { toast('No hay pedidos pendientes de facturar.'); return; }
   const pedido = DB.pedidos.find(p => p.id === pedidoId);
   if (!pedido) return;
   const datos = datosFacturaFormulario('cli', pedido);
 
-  if (apiConectada) {
-    try {
-      const resultado = await solicitarAPI('facturas', datos, 'POST');
-      DB.facturas.push(resultado.factura);
-      pedido.facturado = true;
-      toast(`Factura ${resultado.factura.id} registrada.`);
-      await cargarColeccionesAPI();
-      mostrarFacturaGenerada(resultado.factura, 'cli');
-      refrescarTodo();
-    } catch (error) {
-      toast(error.message);
-    }
-    return;
+  try {
+    const resultado = await solicitarAPI('facturas', datos, 'POST');
+    DB.facturas.push(resultado.factura);
+    pedido.facturado = true;
+    toast(`Factura ${resultado.factura.id} registrada.`);
+    await cargarColeccionesAPI();
+    mostrarFacturaGenerada(resultado.factura, 'cli');
+    refrescarTodo();
+  } catch (error) {
+    toast(error.message);
   }
-
-  const factura = {
-    id: 'FAC-' + String(DB.facturas.length + 1).padStart(3, '0'),
-    fecha: fechaHoy(),
-    pedidoId: pedido.id,
-    rfc: datos.rfc,
-    razon: datos.razon,
-    regimen: datos.regimen,
-    cp: datos.cp,
-    uso: datos.uso,
-    formaPago: datos.formaPago,
-    metodoPago: 'PUE - Pago en una sola exhibición',
-    correo: datos.correo,
-    subtotal: pedido.subtotal,
-    iva: pedido.iva,
-    total: pedido.total,
-    estado: 'Timbrada',
-    cliente: pedido.cliente,
-    conceptos: conceptosFacturaDesdePedido(pedido)
-  };
-  pedido.facturado = true;
-  DB.facturas.push(factura);
-  toast(`Factura ${factura.id} elaborada y timbrada.`);
-  mostrarFacturaGenerada(factura, 'cli');
-  refrescarTodo();
 }
 
 function renderResultadoFacturasCliente(encontradas, cont) {
@@ -1170,6 +1574,7 @@ function cerrarEdicionProductoAdmin() {
 
 async function guardarEdicionProductoAdmin(event) {
   event.preventDefault();
+  if (!apiConectada) { toast('El modo de demostración es de solo lectura.'); return; }
   const form = event.currentTarget;
   if (!form.reportValidity()) return;
 
@@ -1190,12 +1595,9 @@ async function guardarEdicionProductoAdmin(event) {
   if (!producto) { toast('No se encontró el producto seleccionado.'); return; }
 
   try {
-    let actualizado = {...producto, ...datos};
-    if (apiConectada) {
-      const resultado = await solicitarAPI('productos', datos, 'PUT');
-      if (resultado.producto?.id !== datos.id) throw new Error('La API no confirmó la actualización del producto.');
-      actualizado = {...producto, ...resultado.producto, disponible: producto.disponible !== false};
-    }
+    const resultado = await solicitarAPI('productos', datos, 'PUT');
+    if (resultado.producto?.id !== datos.id) throw new Error('La API no confirmó la actualización del producto.');
+    const actualizado = {...producto, ...resultado.producto, disponible: producto.disponible !== false};
     DB.productos = DB.productos.map(p => p.id === datos.id ? actualizado : p);
     cerrarEdicionProductoAdmin();
     toast(`Producto ${datos.id} actualizado.`);
@@ -1206,6 +1608,7 @@ async function guardarEdicionProductoAdmin(event) {
 }
 
 async function cambiarDisponibilidadProductoAdmin(id, boton) {
+  if (!apiConectada) { toast('El modo de demostración es de solo lectura.'); return; }
   const producto = DB.productos.find(p => p.id === id);
   if (!producto) { toast('No se encontró el producto seleccionado.'); return; }
   const activo = producto.disponible !== false;
@@ -1214,14 +1617,12 @@ async function cambiarDisponibilidadProductoAdmin(id, boton) {
 
   if (boton) boton.disabled = true;
   try {
-    if (apiConectada) {
-      if (activo) {
-        const resultado = await solicitarAPI('productos', {id}, 'DELETE');
-        if (resultado.disponible !== false) throw new Error('La API no confirmó la baja del producto.');
-      } else {
-        const resultado = await solicitarAPI('productos', {id, disponible: true}, 'PUT');
-        if (resultado.producto?.id !== id) throw new Error('La API no confirmó la reactivación del producto.');
-      }
+    if (activo) {
+      const resultado = await solicitarAPI('productos', {id}, 'DELETE');
+      if (resultado.disponible !== false) throw new Error('La API no confirmó la baja del producto.');
+    } else {
+      const resultado = await solicitarAPI('productos', {id, disponible: true}, 'PUT');
+      if (resultado.producto?.id !== id) throw new Error('La API no confirmó la reactivación del producto.');
     }
     producto.disponible = !activo;
     toast(`Producto ${id} ${activo ? 'dado de baja' : 'reactivado'}.`);
@@ -1233,6 +1634,7 @@ async function cambiarDisponibilidadProductoAdmin(id, boton) {
 }
 
 async function altaProductoAdmin() {
+  if (!apiConectada) { toast('El modo de demostración es de solo lectura.'); return; }
   const id = document.getElementById('adm-prod-id').value.trim() || ('P' + String(DB.productos.length + 1).padStart(3, '0'));
   const nombre = document.getElementById('adm-prod-nombre').value.trim();
   const cat = document.getElementById('adm-prod-cat').value;
@@ -1253,23 +1655,39 @@ async function altaProductoAdmin() {
     toast('Selecciona hasta 8 imágenes JPG, PNG o WebP de máximo 5 MB cada una.'); return;
   }
 
-  const nuevo = {
-    id, nombre, categoria: cat, marca, modelo, caracteristicas: carac,
-    costo, precio, stock, stockMin, proveedorId
-  };
+  const nuevo = { id, nombre, categoria: cat, marca, modelo, caracteristicas: carac, costo, precio, stock, stockMin, proveedorId };
   try {
-    if (apiConectada) {
-      const form = new FormData();
-      Object.entries({id,nombre,categoria:cat,marca,modelo,caracteristicas:carac,costo,precio,stock,stockMin,proveedorId}).forEach(([k,v]) => form.append(k, v));
-      archivos.forEach(file => form.append('imagenes[]', file));
-      const response = await fetch(`${API_URL}?ruta=productos`, {method:'POST', credentials:'same-origin', body:form});
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || 'No se pudo guardar el producto.');
-      DB.productos.push(result.producto);
-    } else {
-      nuevo.imagenes = archivos.map(file => URL.createObjectURL(file));
-      DB.productos.push(nuevo);
+    const form = new FormData();
+    Object.entries({id,nombre,categoria:cat,marca,modelo,caracteristicas:carac,costo,precio,stock,stockMin,proveedorId}).forEach(([k,v]) => form.append(k, v));
+    archivos.forEach(file => form.append('imagenes[]', file));
+    if (!csrfToken) await obtenerCsrfToken();
+    let response = await fetch(`${API_URL}?ruta=productos`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'X-CSRF-Token': csrfToken || '' },
+      body: form
+    });
+    if (response.status === 419) {
+      await obtenerCsrfToken(true);
+      response = await fetch(`${API_URL}?ruta=productos`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'X-CSRF-Token': csrfToken || '' },
+        body: form
+      });
     }
+    let result;
+    try {
+      result = await response.json();
+    } catch (_) {
+      throw new Error('La API devolvió una respuesta de producto no válida.');
+    }
+    if (!result || typeof result !== 'object' || Array.isArray(result)) {
+      throw new Error('La API devolvió una respuesta de producto no válida.');
+    }
+    if (!response.ok) throw new Error(result.error || 'No se pudo guardar el producto.');
+    if (!result.producto) throw new Error('La API no confirmó el alta del producto.');
+    DB.productos.push(result.producto);
   } catch (error) { toast(error.message); return; }
   document.getElementById('adm-prod-id').value = '';
   document.getElementById('adm-prod-nombre').value = '';
@@ -1306,6 +1724,7 @@ function calcularTotalOC() {
 }
 
 async function confirmarOCAdmin() {
+  if (!apiConectada) { toast('El modo de demostración es de solo lectura.'); return; }
   const prodId = document.getElementById('adm-oc-producto').value;
   const provId = document.getElementById('adm-oc-proveedor').value;
   const cant = parseInt(document.getElementById('adm-oc-cantidad').value, 10) || 0;
@@ -1325,41 +1744,15 @@ async function confirmarOCAdmin() {
     observaciones: document.getElementById('adm-oc-obs').value.trim()
   };
 
-  if (apiConectada) {
-    try {
-      const resultado = await solicitarAPI('ordenes-compra', datos, 'POST');
-      DB.ordenesCompra.push(resultado.orden);
-      document.getElementById('adm-oc-obs').value = '';
-      toast(`Orden ${resultado.orden.id} guardada por $${Number(resultado.orden.total).toLocaleString()}.`);
-      refrescarTodo();
-    } catch (error) {
-      toast(error.message);
-    }
-    return;
+  try {
+    const resultado = await solicitarAPI('ordenes-compra', datos, 'POST');
+    DB.ordenesCompra.push(resultado.orden);
+    document.getElementById('adm-oc-obs').value = '';
+    toast(`Orden ${resultado.orden.id} guardada por $${Number(resultado.orden.total).toLocaleString()}.`);
+    refrescarTodo();
+  } catch (error) {
+    toast(error.message);
   }
-
-  const subtotal = cant * costo;
-  const iva = subtotal * 0.16;
-  const total = subtotal + iva;
-  const oc = {
-    id: 'OC-' + String(DB.ordenesCompra.length + 1).padStart(3, '0'),
-    fechaEmision: document.getElementById('adm-oc-fecha-emision').value || fechaHoy(),
-    fechaEntrega: datos.fechaEntrega,
-    productoId: prod.id,
-    producto: prod.nombre,
-    proveedor: prov.nombre,
-    cantidad: cant,
-    costoUnitario: costo,
-    moneda: datos.moneda,
-    condiciones: datos.condiciones,
-    observaciones: datos.observaciones,
-    subtotal, iva, total,
-    estado: 'CONFIRMADA'
-  };
-  DB.ordenesCompra.push(oc);
-  document.getElementById('adm-oc-obs').value = '';
-  toast(`Orden ${oc.id} elaborada por $${total.toLocaleString()}.`);
-  refrescarTodo();
 }
 
 async function cambiarEstadoOC(id, estado) {
@@ -1381,6 +1774,10 @@ async function cambiarEstadoOC(id, estado) {
 
 // ===================== ADMIN: FACTURACIÓN =====================
 async function elaborarFacturaAdmin() {
+  if (!apiConectada) {
+    toast('El modo de demostración es de solo lectura; no se pueden elaborar facturas.');
+    return;
+  }
   const pedidoId = document.getElementById('adm-fact-pedido').value;
   if (!pedidoId) { toast('No hay pedidos disponibles.'); return; }
   const pedido = DB.pedidos.find(p => p.id === pedidoId);
@@ -1388,45 +1785,17 @@ async function elaborarFacturaAdmin() {
   if (pedido.facturado) { toast('Ese pedido ya fue facturado.'); return; }
   const datos = datosFacturaFormulario('adm', pedido);
 
-  if (apiConectada) {
-    try {
-      const resultado = await solicitarAPI('facturas', datos, 'POST');
-      DB.facturas.push(resultado.factura);
-      pedido.facturado = true;
-      toast(`Factura ${resultado.factura.id} registrada por Admin.`);
-      await cargarColeccionesAPI();
-      mostrarFacturaGenerada(resultado.factura, 'adm');
-      refrescarTodo();
-    } catch (error) {
-      toast(error.message);
-    }
-    return;
+  try {
+    const resultado = await solicitarAPI('facturas', datos, 'POST');
+    DB.facturas.push(resultado.factura);
+    pedido.facturado = true;
+    toast(`Factura ${resultado.factura.id} registrada por Admin.`);
+    await cargarColeccionesAPI();
+    mostrarFacturaGenerada(resultado.factura, 'adm');
+    refrescarTodo();
+  } catch (error) {
+    toast(error.message);
   }
-
-  const factura = {
-    id: 'FAC-' + String(DB.facturas.length + 1).padStart(3, '0'),
-    fecha: fechaHoy(),
-    pedidoId: pedido.id,
-    rfc: datos.rfc,
-    razon: datos.razon,
-    regimen: datos.regimen,
-    cp: datos.cp,
-    uso: datos.uso,
-    metodoPago: datos.metodoPago,
-    formaPago: datos.formaPago,
-    correo: datos.correo,
-    subtotal: pedido.subtotal,
-    iva: pedido.iva,
-    total: pedido.total,
-    estado: 'Timbrada',
-    cliente: pedido.cliente,
-    conceptos: conceptosFacturaDesdePedido(pedido)
-  };
-  pedido.facturado = true;
-  DB.facturas.push(factura);
-  toast(`Factura ${factura.id} elaborada por Admin.`);
-  mostrarFacturaGenerada(factura, 'adm');
-  refrescarTodo();
 }
 
 function renderResultadoFacturasAdmin(encontradas, cont) {
@@ -1439,24 +1808,27 @@ function renderResultadoFacturasAdmin(encontradas, cont) {
 }
 
 async function cancelarFacturaAdmin(id, boton) {
+  if (!apiConectada) {
+    toast('El modo de demostración es de solo lectura; no se pueden cancelar facturas.');
+    return;
+  }
   const factura = DB.facturas.find(f => f.id === id);
   if (!factura) { toast('No se encontró la factura seleccionada.'); return; }
   if (String(factura.estado || '').toUpperCase() === 'CANCELADA') {
     toast('La factura ya está cancelada.');
     return;
   }
-  if (!window.confirm(`¿Cancelar la factura ${id}? Se conservará en el historial y el pedido asociado seguirá marcado como facturado.`)) return;
+  if (!window.confirm(`¿Cancelar la factura ${id}? Se conservará en el historial y el pedido podrá facturarse nuevamente.`)) return;
 
   if (boton) boton.disabled = true;
   try {
-    if (apiConectada) {
-      const resultado = await solicitarAPI('facturas', {id}, 'PATCH');
-      if (resultado.id !== id || resultado.estado !== 'CANCELADA') {
-        throw new Error('La API no confirmó la cancelación de la factura.');
-      }
+    const resultado = await solicitarAPI('facturas', {id}, 'PATCH');
+    if (resultado.id !== id || resultado.estado !== 'CANCELADA') {
+      throw new Error('La API no confirmó la cancelación de la factura.');
     }
-
-    factura.estado = 'CANCELADA';
+    await cargarColeccionesAPI();
+    const facturaActualizada = DB.facturas.find(f => f.id === id) || factura;
+    facturaActualizada.estado = 'CANCELADA';
     const q = (document.getElementById('adm-buscar-criterio')?.value || '').trim().toLowerCase();
     const estadoFiltro = (document.getElementById('adm-buscar-estado')?.value || '').toUpperCase();
     const encontradas = DB.facturas.filter(f => {
@@ -1468,7 +1840,7 @@ async function cancelarFacturaAdmin(id, boton) {
     renderResultadoFacturasAdmin(encontradas, document.getElementById('adm-buscar-resultado'));
     const confirmacion = document.getElementById('adm-factura-creada');
     if (confirmacion && confirmacion.textContent.includes(id)) {
-      confirmacion.innerHTML = `<h3>Factura ${escaparHTML(id)} cancelada</h3>${renderTarjetaFactura(factura, true)}`;
+      confirmacion.innerHTML = `<h3>Factura ${escaparHTML(id)} cancelada</h3>${renderTarjetaFactura(facturaActualizada, true)}`;
     }
     refrescarTodo();
     toast(`Factura ${id} cancelada y conservada en el historial.`);
@@ -1545,47 +1917,22 @@ function refrescarTodo() {
   // Selects admin
   const selectorProductoOC = document.getElementById('adm-oc-producto');
   if (selectorProductoOC) selectorProductoOC.innerHTML = DB.productos.map(p =>
-    `<option value="${p.id}">${p.nombre} (Stock: ${p.stock})</option>`
+    `<option value="${escaparHTML(p.id)}">${escaparHTML(p.nombre)} (Stock: ${Number(p.stock || 0)})</option>`
   ).join('');
   const selectorProveedorOC = document.getElementById('adm-oc-proveedor');
   if (selectorProveedorOC) selectorProveedorOC.innerHTML = DB.proveedores.map(pr =>
-    `<option value="${pr.id}">${pr.nombre}</option>`
+    `<option value="${escaparHTML(pr.id)}">${escaparHTML(pr.nombre)}</option>`
   ).join('');
   const selectorProveedorProducto = document.getElementById('adm-prod-proveedor');
   if (selectorProveedorProducto) selectorProveedorProducto.innerHTML = DB.proveedores.map(pr =>
-    `<option value="${pr.id}">${pr.nombre}</option>`
+    `<option value="${escaparHTML(pr.id)}">${escaparHTML(pr.nombre)}</option>`
   ).join('');
   const selectorPedidoAdmin = document.getElementById('adm-fact-pedido');
   if (selectorPedidoAdmin) selectorPedidoAdmin.innerHTML = DB.pedidos.length
     ? DB.pedidos.map(p => `<option value="${escaparHTML(p.id)}">${escaparHTML(p.id)} — ${escaparHTML(p.cliente)} (${p.facturado ? 'Facturado' : 'Pendiente'})</option>`).join('')
     : `<option value="">(Sin pedidos)</option>`;
 
-  // Tablas de almacenes (cada tabla se renderiza de forma independiente)
-  const tablaPedidos = document.getElementById('tabla-pedidos');
-  if (tablaPedidos) {
-    tablaPedidos.innerHTML = `
-      <thead>
-        <tr>
-          <th>ID</th><th>Fecha</th><th>Cliente</th><th>RFC</th><th>Teléfono</th>
-          <th>Método pago</th><th>Entrega</th><th>Subtotal</th><th>IVA</th><th>Total</th><th>Estado</th>
-        </tr>
-      </thead>
-      <tbody>${DB.pedidos.length ? DB.pedidos.map(p => `
-        <tr>
-          <td><strong>${escaparHTML(p.id)}</strong></td>
-          <td>${escaparHTML(p.fecha)}</td>
-          <td>${escaparHTML(p.cliente)}</td>
-          <td>${escaparHTML(p.rfc)}</td>
-          <td>${escaparHTML(p.telefono || '—')}</td>
-          <td>${escaparHTML(p.metodoPago)}</td>
-          <td>${escaparHTML(p.fechaEntrega)}</td>
-          <td>$${Number(p.subtotal || 0).toLocaleString()}</td>
-          <td>$${Number(p.iva || 0).toLocaleString()}</td>
-          <td>$${Number(p.total || 0).toLocaleString()}</td>
-          <td><span class="pill ${p.facturado ? 'pill-ok' : 'pill-warn'}">${p.facturado ? 'Facturado' : 'Pendiente'}</span></td>
-        </tr>`).join('') : `<tr><td colspan="11" style="color:var(--muted);">Sin pedidos registrados.</td></tr>`}
-      </tbody>`;
-  }
+  renderTablaPedidos();
 
   const tablaFacturas = document.getElementById('tabla-facturas');
   if (tablaFacturas) {
@@ -1629,9 +1976,10 @@ function refrescarTodo() {
       </thead>
       <tbody>${DB.ordenesCompra.length ? DB.ordenesCompra.map(o => {
         const claseEstado = o.estado === 'RECIBIDA' ? 'pill-ok' : (o.estado === 'CANCELADA' ? 'pill-red' : 'pill-warn');
+        const transicionesOC = { BORRADOR: ['CONFIRMADA', 'CANCELADA'], CONFIRMADA: ['RECIBIDA', 'CANCELADA'], RECIBIDA: [], CANCELADA: [] };
         const acciones = apiConectada
-          ? ['CONFIRMADA', 'RECIBIDA', 'CANCELADA'].filter(e => e !== o.estado)
-              .map(e => `<button class="btn btn-outline btn-sm" onclick="cambiarEstadoOC('${escaparHTML(o.id)}','${e}')">${e}</button>`).join(' ')
+          ? ((transicionesOC[String(o.estado || '').toUpperCase()] || [])
+              .map(e => `<button class="btn btn-outline btn-sm" onclick="cambiarEstadoOC('${escaparHTML(o.id)}','${e}')">${e}</button>`).join(' ') || '—')
           : '—';
         return `
         <tr>
@@ -1677,6 +2025,7 @@ async function iniciarAplicacion() {
   } catch (error) {
     console.info('Capri continúa con el catálogo de demostración:', error.message);
     toast('MariaDB no está conectada; se muestran datos de demostración.');
+    mostrarAvisoModoDemo();
   }
   await restaurarSesion();
   if (document.body.classList.contains('dashboard-page') && !adminAutenticado) {
@@ -1711,8 +2060,17 @@ async function iniciarAplicacion() {
       }
     }
   }
-  if (new URLSearchParams(window.location.search).get('login') === '1' && document.getElementById('pantalla-login')) mostrarLogin();
-  if (new URLSearchParams(window.location.search).get('cuenta') === '1' && usuarioActivo) toggleAccountPanel(true);
+  const parametrosURL = new URLSearchParams(window.location.search);
+  if (parametrosURL.get('login') === '1' && document.getElementById('pantalla-login')) mostrarLogin();
+  if (parametrosURL.get('cuenta') === '1' && usuarioActivo) toggleAccountPanel(true);
+  if (parametrosURL.get('pedidos') === '1' && document.getElementById('vista-cliente')) {
+    if (usuarioActivo?.rol === 'CLIENTE') {
+      irCliente('cli-pedidos');
+      document.getElementById('vista-cliente').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } else if (!usuarioActivo && document.getElementById('pantalla-login')) {
+      mostrarLogin();
+    }
+  }
 }
 
 iniciarAplicacion();

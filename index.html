@@ -36,6 +36,8 @@
     <button type="button" onclick="seleccionarHerramienta('cli-inicio')"><span>⌂</span> Inicio</button>
     <button type="button" onclick="seleccionarHerramienta('cli-catalogo')"><span>▦</span> Catálogo</button>
     <button type="button" onclick="abrirCarrito();toggleAccountPanel(false)"><span>🛒</span> Carrito y pedidos</button>
+    <button type="button" class="customer-account-link" onclick="seleccionarHerramienta('cli-pedidos')"><span>▤</span> Mis pedidos</button>
+    <button type="button" class="customer-account-link" onclick="seleccionarHerramienta('cli-perfil')"><span>♙</span> Mi perfil</button>
     <button type="button" onclick="seleccionarHerramienta('cli-elaborar')"><span>▤</span> Elaborar factura</button>
     <button type="button" onclick="seleccionarHerramienta('cli-consultar')"><span>⌕</span> Consultar factura</button>
     <span class="account-group-title">ADMINISTRACIÓN</span>
@@ -79,7 +81,7 @@
       <div class="form-group"><label for="adm-usuario">Usuario</label><input type="text" id="adm-usuario" autocomplete="username" placeholder="Usuario"></div>
       <div class="form-group"><label for="adm-password">Contraseña</label><input type="password" id="adm-password" autocomplete="current-password" placeholder="Contraseña" onkeydown="if(event.key==='Enter') verificarAccesoAdmin()"></div>
       <button class="btn btn-primary" style="width:100%;" onclick="verificarAccesoAdmin()">Ingresar</button>
-      <div id="login-hint" class="login-hint">Demo: usuario <strong>admin</strong> · contraseña <strong>1234</strong></div>
+      <div id="login-hint" class="login-hint">Inicia sesión con las credenciales configuradas para tu cuenta Capri.</div>
     </div>
     <div id="panel-registro" class="hidden" role="tabpanel" aria-labelledby="tab-registro">
       <h2>Crear cuenta de cliente</h2>
@@ -99,6 +101,8 @@
     <div class="sub-nav-title">Procesos del Cliente</div>
     <button id="btn-cli-catalogo" class="active" onclick="irCliente('cli-catalogo')">Catálogo de Productos</button>
     <button id="btn-cli-carrito" onclick="abrirCarrito()">Carrito y Registro de Pedido</button>
+    <button id="btn-cli-pedidos" onclick="irCliente('cli-pedidos')">Mis pedidos</button>
+    <button id="btn-cli-perfil" onclick="irCliente('cli-perfil')">Mi perfil</button>
     <button id="btn-cli-elaborar" onclick="irCliente('cli-elaborar')">Elaborar Factura</button>
     <button id="btn-cli-consultar" onclick="irCliente('cli-consultar')">Consultar Factura</button>
   </aside>
@@ -179,6 +183,70 @@
           <article class="review-card"><div class="review-person"><div class="review-avatar" aria-hidden="true">AL</div><div><strong>Andrea L.</strong><span>Comunidad Capri</span></div></div><div class="review-stars" aria-label="5 de 5 estrellas">★★★★★</div><p>“Me ayudaron a identificar la pieza correcta. El proceso fue sencillo.”</p><span class="review-source">TikTok</span></article>
         </div>
       </section>
+    </section>
+
+    <section id="win-cli-pedidos" class="win-cliente hidden">
+      <div class="section-header">
+        <h2>Mis pedidos</h2>
+        <button class="btn btn-outline btn-sm" type="button" onclick="renderMisPedidos()">Actualizar</button>
+      </div>
+      <div id="cli-mis-pedidos" class="window-panel" aria-live="polite"></div>
+    </section>
+
+    <section id="win-cli-perfil" class="win-cliente hidden">
+      <div class="section-header">
+        <h2>Mi perfil</h2>
+        <span class="process-pill">Datos de contacto de tu cuenta</span>
+      </div>
+      <div class="window-panel" style="max-width:760px;">
+        <form onsubmit="guardarPerfilCliente(event)">
+          <div class="grid-2">
+            <div class="form-group">
+              <label for="perfil-nombre">Nombre completo</label>
+              <input id="perfil-nombre" type="text" maxlength="80" autocomplete="name" required>
+            </div>
+            <div class="form-group">
+              <label for="perfil-email">Correo electrónico</label>
+              <input id="perfil-email" type="email" autocomplete="email" readonly>
+            </div>
+          </div>
+          <div class="grid-2">
+            <div class="form-group">
+              <label for="perfil-telefono">Teléfono</label>
+              <input id="perfil-telefono" type="tel" maxlength="20" autocomplete="tel">
+            </div>
+            <div class="form-group">
+              <label for="perfil-rfc">RFC</label>
+              <input id="perfil-rfc" type="text" maxlength="13" autocomplete="off">
+            </div>
+          </div>
+          <div class="form-group">
+            <label for="perfil-direccion">Dirección</label>
+            <textarea id="perfil-direccion" rows="3" maxlength="500" autocomplete="street-address"></textarea>
+          </div>
+          <button class="btn btn-primary" type="submit">Guardar perfil</button>
+        </form>
+        <p id="perfil-status" class="login-hint" role="status" aria-live="polite"></p>
+        <hr>
+        <h3>Cambiar contraseña</h3>
+        <form onsubmit="cambiarPasswordCliente(event)">
+          <div class="form-group">
+            <label for="perfil-password-actual">Contraseña actual</label>
+            <input id="perfil-password-actual" type="password" autocomplete="current-password" required>
+          </div>
+          <div class="grid-2">
+            <div class="form-group">
+              <label for="perfil-password-nueva">Nueva contraseña</label>
+              <input id="perfil-password-nueva" type="password" minlength="8" maxlength="200" autocomplete="new-password" required>
+            </div>
+            <div class="form-group">
+              <label for="perfil-password-confirmar">Confirmar nueva contraseña</label>
+              <input id="perfil-password-confirmar" type="password" minlength="8" maxlength="200" autocomplete="new-password" required>
+            </div>
+          </div>
+          <button class="btn btn-outline" type="submit">Actualizar contraseña</button>
+        </form>
+      </div>
     </section>
 
     <!-- Elaborar factura cliente -->
