@@ -1,4 +1,4 @@
-// ===================== ALMACENES DE DATOS =====================
+﻿// ===================== ALMACENES DE DATOS =====================
 const DB = {
   usuarios: [{ user: 'admin', pass: '1234' }],
   productos: [
@@ -92,6 +92,132 @@ function renderInicio() {
 function desplazarCarrusel(id, direccion) {
   const carrusel = document.getElementById(id);
   if (carrusel) carrusel.scrollBy({ left: direccion * Math.max(260, carrusel.clientWidth * 0.7), behavior: 'smooth' });
+}
+
+// ===================== CARRUSEL PRINCIPAL =====================
+let heroTimer = null;
+let heroIndex = 0;
+let heroDrag = null;
+
+function obtenerHeroTrack() {
+  return document.getElementById('hero-track');
+}
+
+function obtenerHeroSlides() {
+  return Array.from(document.querySelectorAll('#hero-track .hero-slide'));
+}
+
+function actualizarHeroUI() {
+  const track = obtenerHeroTrack();
+  const slides = obtenerHeroSlides();
+  if (!track || !slides.length) return;
+  const ancho = Math.max(1, track.clientWidth);
+  const indice = Math.max(0, Math.min(slides.length - 1, Math.round(track.scrollLeft / ancho)));
+  heroIndex = indice;
+  slides.forEach((slide, i) => slide.classList.toggle('active', i === indice));
+  document.querySelectorAll('.hero-dots button').forEach((dot, i) => {
+    dot.classList.toggle('active', i === indice);
+    if (i === indice) dot.setAttribute('aria-current', 'true');
+    else dot.removeAttribute('aria-current');
+  });
+}
+
+function irHero(indice, reiniciarTemporizador = true) {
+  const track = obtenerHeroTrack();
+  const slides = obtenerHeroSlides();
+  if (!track || !slides.length) return;
+  const destino = (indice + slides.length) % slides.length;
+  heroIndex = destino;
+  track.scrollTo({ left: destino * track.clientWidth, behavior: 'smooth' });
+  actualizarHeroUI();
+  if (reiniciarTemporizador) {
+    const carrusel = track.closest('.hero-carousel');
+    if (carrusel) carrusel.dataset.heroPausado = 'false';
+    reiniciarHeroTimer();
+  }
+}
+
+function moverHero(direccion) {
+  irHero(heroIndex + direccion);
+}
+
+function detenerHeroTimer() {
+  if (heroTimer) {
+    clearInterval(heroTimer);
+    heroTimer = null;
+  }
+}
+
+function reiniciarHeroTimer() {
+  detenerHeroTimer();
+  const carrusel = document.querySelector('.hero-carousel');
+  if (!carrusel || carrusel.dataset.heroPausado === 'true') return;
+  heroTimer = setInterval(() => irHero(heroIndex + 1, false), 15000);
+}
+
+function configurarHero() {
+  const track = obtenerHeroTrack();
+  if (!track || track.dataset.heroListo === 'true') return;
+  track.dataset.heroListo = 'true';
+  const carrusel = track.closest('.hero-carousel');
+
+  carrusel.addEventListener('mouseenter', () => {
+    carrusel.dataset.heroPausado = 'true';
+    detenerHeroTimer();
+  });
+  carrusel.addEventListener('mouseleave', () => {
+    carrusel.dataset.heroPausado = 'false';
+    reiniciarHeroTimer();
+  });
+  carrusel.addEventListener('focusin', () => {
+    carrusel.dataset.heroPausado = 'true';
+    detenerHeroTimer();
+  });
+  carrusel.addEventListener('focusout', (event) => {
+    if (!carrusel.contains(event.relatedTarget)) {
+      carrusel.dataset.heroPausado = 'false';
+      reiniciarHeroTimer();
+    }
+  });
+
+  track.addEventListener('scroll', () => {
+    clearTimeout(track._heroScrollTimer);
+    track._heroScrollTimer = setTimeout(actualizarHeroUI, 80);
+  }, { passive: true });
+
+  track.addEventListener('pointerdown', (event) => {
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    heroDrag = { id: event.pointerId, x: event.clientX, left: track.scrollLeft };
+    track.classList.add('dragging');
+    track.setPointerCapture?.(event.pointerId);
+    detenerHeroTimer();
+  });
+  track.addEventListener('pointermove', (event) => {
+    if (!heroDrag || heroDrag.id !== event.pointerId) return;
+    const desplazamiento = event.clientX - heroDrag.x;
+    if (Math.abs(desplazamiento) > 4) event.preventDefault();
+    track.scrollLeft = heroDrag.left - desplazamiento;
+  }, { passive: false });
+
+  const terminarArrastre = (event) => {
+    if (!heroDrag || heroDrag.id !== event.pointerId) return;
+    const desplazamiento = event.clientX - heroDrag.x;
+    track.classList.remove('dragging');
+    track.releasePointerCapture?.(event.pointerId);
+    heroDrag = null;
+    const ancho = Math.max(1, track.clientWidth);
+    let destino = Math.round(track.scrollLeft / ancho);
+    if (desplazamiento > ancho * 0.18) destino = heroIndex - 1;
+    if (desplazamiento < -ancho * 0.18) destino = heroIndex + 1;
+    irHero(destino);
+  };
+  track.addEventListener('pointerup', terminarArrastre);
+  track.addEventListener('pointercancel', terminarArrastre);
+  track.addEventListener('dragstart', (event) => event.preventDefault());
+  window.addEventListener('resize', () => irHero(heroIndex, false));
+
+  actualizarHeroUI();
+  reiniciarHeroTimer();
 }
 
 function cotizarPorWhatsApp(id) {
@@ -647,7 +773,7 @@ function agregarAlCarrito(id) {
 function actualizarCarritoUI() {
   const totalItems = carrito.reduce((s, i) => s + i.cant, 0);
   localStorage.setItem('capri-carrito', JSON.stringify(carrito));
-  ['cart-count', 'mobile-cart-count'].forEach(id => {
+  ['cart-count', 'mobile-cart-count', 'cart-fab-count'].forEach(id => {
     const contador = document.getElementById(id);
     if (contador) contador.textContent = totalItems;
   });
@@ -1539,6 +1665,7 @@ function refrescarTodo() {
 async function iniciarAplicacion() {
   aplicarTema(localStorage.getItem('capri-theme') || 'dark');
   actualizarPanelCuenta();
+  configurarHero();
   document.getElementById('adm-prod-images')?.addEventListener('change', event => {
     const files = Array.from(event.target.files || []);
     const preview = document.getElementById('adm-prod-images-preview');
@@ -1589,3 +1716,4 @@ async function iniciarAplicacion() {
 }
 
 iniciarAplicacion();
+

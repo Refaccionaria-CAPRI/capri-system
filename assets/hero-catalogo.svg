@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="Refacciones seleccionadas Capri">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#09090b"/><stop offset="0.55" stop-color="#18181b"/><stop offset="1" stop-color="#2a1012"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#ef4444" stop-opacity=".45"/><stop offset="1" stop-color="#ef4444" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="metal" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#a1a1aa"/><stop offset="0.5" stop-color="#52525b"/><stop offset="1" stop-color="#27272a"/>
+    </linearGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg)"/>
+  <ellipse cx="1180" cy="430" rx="520" ry="430" fill="url(#glow)"/>
+  <g transform="translate(820 150)">
+    <rect x="0" y="470" width="720" height="26" rx="13" fill="#3f3f46"/>
+    <g transform="translate(70 40)">
+      <circle cx="150" cy="190" r="150" fill="#18181b" stroke="url(#metal)" stroke-width="26"/>
+      <circle cx="150" cy="190" r="74" fill="#09090b" stroke="#ef4444" stroke-opacity=".65" stroke-width="12"/>
+      <g fill="#a1a1aa" opacity=".65">
+        <circle cx="150" cy="52" r="13"/><circle cx="232" cy="108" r="13"/><circle cx="232" cy="272" r="13"/>
+        <circle cx="150" cy="328" r="13"/><circle cx="68" cy="272" r="13"/><circle cx="68" cy="108" r="13"/>
+      </g>
+    </g>
+    <g transform="translate(430 90)">
+      <rect x="0" y="0" width="230" height="200" rx="14" fill="#27272a" stroke="#3f3f46" stroke-width="4"/>
+      <rect x="24" y="24" width="182" height="62" rx="6" fill="#ef4444" fill-opacity=".22"/>
+      <path d="M40 120h150M40 150h110" stroke="#71717a" stroke-width="9" stroke-linecap="round"/>
+    </g>
+    <g transform="translate(455 330)">
+      <rect x="0" y="0" width="200" height="150" rx="12" fill="#3f3f46" opacity=".85"/>
+      <path d="M0 50h200M100 0v150" stroke="#ef4444" stroke-opacity=".35" stroke-width="6"/>
+    </g>
+  </g>
+  <g fill="none" stroke="#f87171" stroke-opacity=".18" stroke-width="2">
+    <path d="M700 760 1600 250M700 820 1600 310"/>
+  </g>
+</svg>

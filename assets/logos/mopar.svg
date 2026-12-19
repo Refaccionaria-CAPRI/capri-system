@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 80" role="img" aria-label="Mopar">
+  <rect width="240" height="80" rx="12" fill="none"/>
+  <path d="M45 14 24 40l21 26 21-26-21-26Zm0 16 7 10-7 10-7-10 7-10Z" fill="#ef4444"/>
+  <text x="80" y="50" fill="#e5e7eb" font-family="Arial,Helvetica,sans-serif" font-size="34" font-weight="900" letter-spacing="1">MOPAR</text>
+</svg>

@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 80" role="img" aria-label="Dodge">
+  <rect width="240" height="80" rx="12" fill="none"/>
+  <path d="M26 22h14v30h20v8H26V22Z" fill="#ef4444"/>
+  <text x="76" y="51" fill="#e5e7eb" font-family="Arial,Helvetica,sans-serif" font-size="32" font-weight="900" letter-spacing="1">DODGE</text>
+</svg>

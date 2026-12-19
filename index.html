@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="es">
 <head>
 <meta charset="UTF-8">
@@ -106,24 +106,30 @@
     <!-- Catálogo cliente -->
     <section id="win-cli-inicio" class="win-cliente">
       <section id="inicio" class="hero-carousel" aria-label="Banners principales de Capri">
-        <div class="hero-track">
-          <article class="hero-slide hero-slide-one">
-            <img class="hero-background" src="assets/capri-hero.png" alt="" aria-hidden="true">
-            <div class="hero-slide-content"><span class="hero-eyebrow">CAPRI · REFACCIONES Y SERVICIO</span><h1>Todo lo que necesitas, en un solo lugar.</h1><p>Refacciones, asesoría y servicio confiable para mantener tu operación en marcha.</p><a class="hero-cta" href="pages/catalogo.html">Explorar catálogo <span aria-hidden="true">→</span></a></div>
+        <div id="hero-track" class="hero-track">
+          <article class="hero-slide hero-slide-one active">
+            <img class="hero-background" src="assets/hero-nosotros.svg" alt="" aria-hidden="true">
+            <div class="hero-slide-content"><span class="hero-eyebrow">CAPRI · SOBRE NOSOTROS</span><h1>Refacciones que acompañan cada camino.</h1><p>Conoce la historia, el equipo y el compromiso detrás de cada pieza que entregamos.</p><a class="hero-cta" href="pages/nosotros.html">Conoce Capri <span aria-hidden="true">→</span></a></div>
             <span class="hero-slide-index">01 <i>/ 03</i></span>
           </article>
           <article class="hero-slide hero-slide-two">
-            <img class="hero-background" src="assets/capri-hero.png" alt="" aria-hidden="true">
-            <div class="hero-slide-content"><span class="hero-eyebrow">SOLUCIONES QUE RESPONDEN</span><h2>Las piezas correctas para cada proyecto.</h2><p>Encuentra componentes y refacciones seleccionados para un desempeño confiable.</p><a class="hero-cta" href="pages/catalogo.html">Ver productos <span aria-hidden="true">→</span></a></div>
+            <img class="hero-background" src="assets/hero-catalogo.svg" alt="" aria-hidden="true">
+            <div class="hero-slide-content"><span class="hero-eyebrow">CAPRI · CATÁLOGO</span><h2>Encuentra la pieza correcta para tu vehículo.</h2><p>Explora refacciones, compara opciones y elige con confianza para cada proyecto.</p><a class="hero-cta" href="pages/catalogo.html">Explorar catálogo <span aria-hidden="true">→</span></a></div>
             <span class="hero-slide-index">02 <i>/ 03</i></span>
           </article>
           <article class="hero-slide hero-slide-three">
-            <img class="hero-background" src="assets/capri-hero.png" alt="" aria-hidden="true">
-            <div class="hero-slide-content"><span class="hero-eyebrow">CAPRI · CALIDAD Y SERVICIO</span><h2>Tu operación merece respaldo.</h2><p>Atención cercana y productos para resolver lo que tu negocio necesita.</p><a class="hero-cta" href="pages/nosotros.html">Conócenos <span aria-hidden="true">→</span></a></div>
+            <img class="hero-background" src="assets/hero-contacto.svg" alt="" aria-hidden="true">
+            <div class="hero-slide-content"><span class="hero-eyebrow">CAPRI · CONTACTO</span><h2>Hablemos de lo que necesitas.</h2><p>¿No encuentras una refacción? Escríbenos y te ayudamos a identificarla.</p><a class="hero-cta" href="pages/contacto.html">Contáctanos <span aria-hidden="true">→</span></a></div>
             <span class="hero-slide-index">03 <i>/ 03</i></span>
           </article>
         </div>
-        <div class="hero-dots" aria-hidden="true"><span class="active"></span><span></span><span></span></div>
+        <button class="hero-nav hero-nav-prev" type="button" onclick="moverHero(-1)" aria-label="Ver banner anterior">‹</button>
+        <button class="hero-nav hero-nav-next" type="button" onclick="moverHero(1)" aria-label="Ver banner siguiente">›</button>
+        <div class="hero-dots" aria-label="Seleccionar banner">
+          <button class="active" type="button" onclick="irHero(0)" aria-label="Ir al banner 1" aria-current="true"></button>
+          <button type="button" onclick="irHero(1)" aria-label="Ir al banner 2"></button>
+          <button type="button" onclick="irHero(2)" aria-label="Ir al banner 3"></button>
+        </div>
       </section>
       <section class="home-stats" aria-label="Capri en números">
         <div><strong>+25</strong><span>Años de experiencia</span></div><div><strong>+250,000</strong><span>Ventas realizadas</span></div><div><strong>+10,000</strong><span>Clientes satisfechos</span></div>
@@ -133,9 +139,36 @@
         <div id="home-best-sellers" class="home-product-grid"></div>
       </section>
       <section class="home-section" aria-labelledby="home-brands-title">
-        <div class="home-section-heading"><div><span class="home-kicker">MARCAS QUE TRABAJAMOS</span><h2 id="home-brands-title">Refacciones de marcas confiables</h2></div><div class="carousel-controls"><button type="button" aria-label="Ver marcas anteriores" onclick="desplazarCarrusel('home-brands-track',-1)">‹</button><button type="button" aria-label="Ver más marcas" onclick="desplazarCarrusel('home-brands-track',1)">›</button></div></div>
-        <div id="home-brands-track" class="brand-track" tabindex="0" aria-label="Marcas disponibles">
-          <span>Renault</span><span>Peugeot</span><span>Fiat</span><span>Stellantis</span><span>Jeep</span><span>RAM</span><span>C-Autoparts</span><span>Chrysler</span><span>Eurorepar</span><span>Mopar</span><span>Dodge</span><span>Kirkland</span><span>Y más</span>
+        <div class="home-section-heading">
+          <div><span class="home-kicker">MARCAS QUE TRABAJAMOS</span><h2 id="home-brands-title">Nuestros distribuidores</h2></div>
+        </div>
+        <div class="brand-marquee" aria-label="Marcas y distribuidores disponibles">
+          <div id="home-brands-track" class="brand-track">
+            <div class="brand-logo-card"><img src="https://cdn.simpleicons.org/renault/E5E7EB" alt="Renault" loading="lazy"></div>
+            <div class="brand-logo-card"><img src="https://cdn.simpleicons.org/peugeot/E5E7EB" alt="Peugeot" loading="lazy"></div>
+            <div class="brand-logo-card"><img src="https://cdn.simpleicons.org/fiat/E5E7EB" alt="Fiat" loading="lazy"></div>
+            <div class="brand-logo-card"><img src="assets/logos/stellantis.svg" alt="Stellantis" loading="lazy"></div>
+            <div class="brand-logo-card"><img src="https://cdn.simpleicons.org/jeep/E5E7EB" alt="Jeep" loading="lazy"></div>
+            <div class="brand-logo-card"><img src="https://cdn.simpleicons.org/ram/E5E7EB" alt="RAM" loading="lazy"></div>
+            <div class="brand-logo-card"><img src="assets/logos/c-autoparts.svg" alt="C-Autoparts" loading="lazy"></div>
+            <div class="brand-logo-card"><img src="https://cdn.simpleicons.org/chrysler/E5E7EB" alt="Chrysler" loading="lazy"></div>
+            <div class="brand-logo-card"><img src="assets/logos/eurorepar.svg" alt="Eurorepar" loading="lazy"></div>
+            <div class="brand-logo-card"><img src="assets/logos/mopar.svg" alt="Mopar" loading="lazy"></div>
+            <div class="brand-logo-card"><img src="assets/logos/dodge.svg" alt="Dodge" loading="lazy"></div>
+            <div class="brand-logo-card"><img src="assets/logos/kirkland.svg" alt="Kirkland" loading="lazy"></div>
+            <div class="brand-logo-card" aria-hidden="true"><img src="https://cdn.simpleicons.org/renault/E5E7EB" alt="" loading="lazy"></div>
+            <div class="brand-logo-card" aria-hidden="true"><img src="https://cdn.simpleicons.org/peugeot/E5E7EB" alt="" loading="lazy"></div>
+            <div class="brand-logo-card" aria-hidden="true"><img src="https://cdn.simpleicons.org/fiat/E5E7EB" alt="" loading="lazy"></div>
+            <div class="brand-logo-card" aria-hidden="true"><img src="assets/logos/stellantis.svg" alt="Stellantis" loading="lazy"></div>
+            <div class="brand-logo-card" aria-hidden="true"><img src="https://cdn.simpleicons.org/jeep/E5E7EB" alt="" loading="lazy"></div>
+            <div class="brand-logo-card" aria-hidden="true"><img src="https://cdn.simpleicons.org/ram/E5E7EB" alt="" loading="lazy"></div>
+            <div class="brand-logo-card" aria-hidden="true"><img src="assets/logos/c-autoparts.svg" alt="C-Autoparts" loading="lazy"></div>
+            <div class="brand-logo-card" aria-hidden="true"><img src="https://cdn.simpleicons.org/chrysler/E5E7EB" alt="" loading="lazy"></div>
+            <div class="brand-logo-card" aria-hidden="true"><img src="assets/logos/eurorepar.svg" alt="Eurorepar" loading="lazy"></div>
+            <div class="brand-logo-card" aria-hidden="true"><img src="assets/logos/mopar.svg" alt="Mopar" loading="lazy"></div>
+            <div class="brand-logo-card" aria-hidden="true"><img src="assets/logos/dodge.svg" alt="Dodge" loading="lazy"></div>
+            <div class="brand-logo-card" aria-hidden="true"><img src="assets/logos/kirkland.svg" alt="Kirkland" loading="lazy"></div>
+          </div>
         </div>
       </section>
       <section class="home-section" aria-labelledby="home-reviews-title">
@@ -235,6 +268,11 @@
   <p>© Capri. <a href="pages/contacto.html">Contacto</a> · <a href="pages/nosotros.html">Sobre nosotros</a></p>
 </footer>
 
+<button id="cart-fab" class="cart-fab" type="button" onclick="abrirCarrito()" aria-label="Abrir carrito" title="Abrir carrito"><span aria-hidden="true">🛒</span><b id="cart-fab-count">0</b></button>
 <script src="js/app.js"></script>
 </body>
 </html>
+
+
+
+

@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 80" role="img" aria-label="Kirkland">
+  <rect width="240" height="80" rx="12" fill="none"/>
+  <path d="M30 17h30l12 46H59l-4-16H35l-4 16H17l13-46Zm7 15-3 13h13l-3-13H37Z" fill="#ef4444"/>
+  <text x="82" y="49" fill="#e5e7eb" font-family="Georgia,serif" font-size="26" font-weight="700" letter-spacing="-.5">KIRKLAND</text>
+</svg>
