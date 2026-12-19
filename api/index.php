@@ -263,8 +263,22 @@ function agregarDetallePedidos(PDO $pdo, array $pedidos): array
     return $pedidos;
 }
 
-function mapOC(array $o): array
+function mapOC(array $o, array $filasDetalle = []): array
 {
+    $items = [];
+    foreach ($filasDetalle ?: [$o] as $fila) {
+        if (empty($fila['ID_PRODUCTO'])) continue;
+        $cantidad = (int)($fila['CANTIDAD'] ?? 0);
+        $costo = (float)($fila['COSTO_UNITARIO'] ?? 0);
+        $items[] = [
+            'productoId' => (string)$fila['ID_PRODUCTO'],
+            'producto' => $fila['NOMBRE_PRODUCTO'] ?? '',
+            'cantidad' => $cantidad,
+            'costoUnitario' => $costo,
+            'importe' => round($cantidad * $costo, 2),
+        ];
+    }
+    $primerItem = $items[0] ?? [];
     return [
         'id' => folioOC($o['ID_ORDEN_COMPRA']),
         'idInterno' => (int)$o['ID_ORDEN_COMPRA'],
@@ -272,10 +286,11 @@ function mapOC(array $o): array
         'fechaEntrega' => $o['FECHA_ENTREGA'] ?? '',
         'proveedorId' => (string)$o['ID_PROVEEDOR'],
         'proveedor' => $o['NOMBRE_PROVEEDOR'] ?? '',
-        'productoId' => $o['ID_PRODUCTO'] ?? '',
-        'producto' => $o['NOMBRE_PRODUCTO'] ?? '',
-        'cantidad' => (int)($o['CANTIDAD'] ?? 0),
-        'costoUnitario' => (float)($o['COSTO_UNITARIO'] ?? 0),
+        'productoId' => $primerItem['productoId'] ?? '',
+        'producto' => $primerItem['producto'] ?? '',
+        'cantidad' => $primerItem['cantidad'] ?? 0,
+        'costoUnitario' => $primerItem['costoUnitario'] ?? 0,
+        'items' => $items,
         'moneda' => $o['MONEDA'] ?? 'MXN',
         'condiciones' => $o['CONDICIONES_PAGO'] ?? '',
         'observaciones' => $o['OBSERVACIONES'] ?? '',
@@ -284,6 +299,20 @@ function mapOC(array $o): array
         'total' => (float)($o['TOTAL'] ?? 0),
         'estado' => $o['ESTADO_ORDEN'] ?? 'BORRADOR',
     ];
+}
+
+function mapOCs(array $rows): array
+{
+    $grupos = [];
+    foreach ($rows as $row) {
+        $id = (int)$row['ID_ORDEN_COMPRA'];
+        if (!isset($grupos[$id])) $grupos[$id] = ['orden' => $row, 'filasDetalle' => []];
+        $grupos[$id]['filasDetalle'][] = $row;
+    }
+    return array_values(array_map(
+        static fn(array $grupo): array => mapOC($grupo['orden'], $grupo['filasDetalle']),
+        $grupos
+    ));
 }
 
 function obtenerPedidoPorId(PDO $pdo, int $id): ?array
@@ -1109,33 +1138,58 @@ try {
              LEFT JOIN DETALLE_ORDEN_COMPRA d ON d.ID_ORDEN_COMPRA = oc.ID_ORDEN_COMPRA
              LEFT JOIN PRODUCTO p ON p.ID_PRODUCTO = d.ID_PRODUCTO
              LEFT JOIN V_ORDENES_TOTALES vt ON vt.ID_ORDEN_COMPRA = oc.ID_ORDEN_COMPRA
-             ORDER BY oc.ID_ORDEN_COMPRA DESC"
+             ORDER BY oc.ID_ORDEN_COMPRA DESC, d.ID_DETALLE_ORDEN"
         )->fetchAll();
-        responder(200, ['ordenes' => array_map('mapOC', $rows)]);
+        responder(200, ['ordenes' => mapOCs($rows)]);
     }
 
     if ($method === 'POST' && $route === 'ordenes-compra') {
         $admin = usuarioAdminRequerido($pdo);
         $input = obtenerJson();
         $proveedorId = (int)($input['proveedorId'] ?? 0);
-        $productoId = trim((string)($input['productoId'] ?? ''));
-        $cantidad = filter_var($input['cantidad'] ?? null, FILTER_VALIDATE_INT);
-        $costo = max(0, (float)($input['costoUnitario'] ?? 0));
+        $rawItems = $input['items'] ?? [[
+            'productoId' => $input['productoId'] ?? '',
+            'cantidad' => $input['cantidad'] ?? null,
+            'costoUnitario' => $input['costoUnitario'] ?? null,
+        ]];
         $fechaEntregaOC = trim((string)($input['fechaEntrega'] ?? ''));
-        if ($proveedorId <= 0 || $productoId === '' || !$cantidad || $cantidad < 1) {
-            responder(422, ['error' => 'Completa proveedor, producto y cantidad de la orden.']);
+        if ($proveedorId <= 0 || !is_array($rawItems) || count($rawItems) < 1 || count($rawItems) > 100) {
+            responder(422, ['error' => 'Completa el proveedor y agrega entre 1 y 100 partidas.']);
         }
         if ($fechaEntregaOC !== '' && !fechaISOValida($fechaEntregaOC)) {
             responder(422, ['error' => 'La fecha de entrega de la orden no es válida.']);
+        }
+        $items = [];
+        $productosIncluidos = [];
+        foreach ($rawItems as $item) {
+            if (!is_array($item)) responder(422, ['error' => 'Una partida de la orden no tiene un formato válido.']);
+            $productoId = trim((string)($item['productoId'] ?? ''));
+            $cantidad = filter_var($item['cantidad'] ?? null, FILTER_VALIDATE_INT);
+            $costo = filter_var($item['costoUnitario'] ?? null, FILTER_VALIDATE_FLOAT);
+            if ($productoId === '' || strlen($productoId) > 20 || $cantidad === false || $cantidad < 1 || $cantidad > 2147483647) {
+                responder(422, ['error' => 'Cada partida requiere un producto válido y una cantidad entera mayor a cero.']);
+            }
+            if ($costo === false || !is_finite((float)$costo) || $costo < 0 || $costo > 9999999999.99) {
+                responder(422, ['error' => 'El costo unitario debe ser un importe válido no negativo.']);
+            }
+            if (isset($productosIncluidos[$productoId])) {
+                responder(422, ['error' => 'No repitas un producto; agrupa sus cantidades en una sola partida.']);
+            }
+            $productosIncluidos[$productoId] = true;
+            $items[] = ['productoId' => $productoId, 'cantidad' => $cantidad, 'costoUnitario' => $costo];
         }
         $pdo->beginTransaction();
         try {
             $prov = $pdo->prepare('SELECT ID_PROVEEDOR FROM PROVEEDOR WHERE ID_PROVEEDOR = ? AND ESTADO_PROVEEDOR = 1 LIMIT 1');
             $prov->execute([$proveedorId]);
             if (!$prov->fetch()) { $pdo->rollBack(); responder(422, ['error' => 'Proveedor no válido.']); }
-            $prod = $pdo->prepare('SELECT ID_PRODUCTO FROM PRODUCTO WHERE ID_PRODUCTO = ? LIMIT 1');
-            $prod->execute([$productoId]);
-            if (!$prod->fetch()) { $pdo->rollBack(); responder(422, ['error' => 'Producto no válido.']); }
+            $marcadoresProducto = implode(',', array_fill(0, count($items), '?'));
+            $prod = $pdo->prepare("SELECT ID_PRODUCTO FROM PRODUCTO WHERE ID_PRODUCTO IN ($marcadoresProducto)");
+            $prod->execute(array_column($items, 'productoId'));
+            if (count($prod->fetchAll(PDO::FETCH_COLUMN)) !== count($items)) {
+                $pdo->rollBack();
+                responder(422, ['error' => 'Uno o más productos de la orden no son válidos.']);
+            }
 
             $ins = $pdo->prepare("INSERT INTO ORDENES_COMPRA (ID_PROVEEDOR, ID_USUARIO, FECHA_CONFIRMACION, FECHA_ENTREGA, CONDICIONES_PAGO, MONEDA, ESTADO_ORDEN, OBSERVACIONES) VALUES (?, ?, NOW(), ?, ?, ?, 'CONFIRMADA', ?)");
             $ins->execute([
@@ -1147,7 +1201,10 @@ try {
                 trim((string)($input['observaciones'] ?? '')) ?: null,
             ]);
             $ocId = (int)$pdo->lastInsertId();
-            $pdo->prepare('INSERT INTO DETALLE_ORDEN_COMPRA (ID_ORDEN_COMPRA, ID_PRODUCTO, CANTIDAD, COSTO_UNITARIO) VALUES (?, ?, ?, ?)')->execute([$ocId, $productoId, $cantidad, $costo]);
+            $insertarDetalle = $pdo->prepare('INSERT INTO DETALLE_ORDEN_COMPRA (ID_ORDEN_COMPRA, ID_PRODUCTO, CANTIDAD, COSTO_UNITARIO) VALUES (?, ?, ?, ?)');
+            foreach ($items as $item) {
+                $insertarDetalle->execute([$ocId, $item['productoId'], $item['cantidad'], $item['costoUnitario']]);
+            }
             $stmt = $pdo->prepare(
                 "SELECT oc.ID_ORDEN_COMPRA, oc.ID_PROVEEDOR, oc.FECHA_ORDEN, oc.FECHA_ENTREGA, oc.CONDICIONES_PAGO, oc.MONEDA, oc.ESTADO_ORDEN, oc.OBSERVACIONES,
                         pr.NOMBRE_PROVEEDOR, d.ID_PRODUCTO, d.CANTIDAD, d.COSTO_UNITARIO, p.NOMBRE_PRODUCTO, vt.SUBTOTAL, vt.IVA, vt.TOTAL
@@ -1156,16 +1213,18 @@ try {
                  LEFT JOIN DETALLE_ORDEN_COMPRA d ON d.ID_ORDEN_COMPRA = oc.ID_ORDEN_COMPRA
                  LEFT JOIN PRODUCTO p ON p.ID_PRODUCTO = d.ID_PRODUCTO
                  LEFT JOIN V_ORDENES_TOTALES vt ON vt.ID_ORDEN_COMPRA = oc.ID_ORDEN_COMPRA
-                 WHERE oc.ID_ORDEN_COMPRA = ? LIMIT 1"
+                 WHERE oc.ID_ORDEN_COMPRA = ? ORDER BY d.ID_DETALLE_ORDEN"
             );
             $stmt->execute([$ocId]);
-            $oc = $stmt->fetch();
+            $ordenesMapeadas = mapOCs($stmt->fetchAll());
+            $orden = $ordenesMapeadas[0] ?? null;
+            if (!$orden) throw new RuntimeException('No se pudo recuperar la orden de compra guardada.');
             $pdo->commit();
         } catch (Throwable $e) {
             if ($pdo->inTransaction()) $pdo->rollBack();
             throw $e;
         }
-        responder(201, ['orden' => mapOC($oc)]);
+        responder(201, ['orden' => $orden]);
     }
 
     if (($method === 'PUT' || $method === 'PATCH') && $route === 'ordenes-compra') {
@@ -1183,9 +1242,10 @@ try {
         if (!$ocId || !in_array($estado, $permitidos, true)) responder(422, ['error' => 'Orden o estado no válido.']);
         $pdo->beginTransaction();
         try {
-            $stmt = $pdo->prepare("SELECT oc.ID_ORDEN_COMPRA, oc.ESTADO_ORDEN, d.ID_PRODUCTO, d.CANTIDAD FROM ORDENES_COMPRA oc LEFT JOIN DETALLE_ORDEN_COMPRA d ON d.ID_ORDEN_COMPRA = oc.ID_ORDEN_COMPRA WHERE oc.ID_ORDEN_COMPRA = ? LIMIT 1 FOR UPDATE");
+            $stmt = $pdo->prepare("SELECT oc.ID_ORDEN_COMPRA, oc.ESTADO_ORDEN, d.ID_PRODUCTO, d.CANTIDAD FROM ORDENES_COMPRA oc LEFT JOIN DETALLE_ORDEN_COMPRA d ON d.ID_ORDEN_COMPRA = oc.ID_ORDEN_COMPRA WHERE oc.ID_ORDEN_COMPRA = ? ORDER BY d.ID_DETALLE_ORDEN FOR UPDATE");
             $stmt->execute([$ocId]);
-            $oc = $stmt->fetch();
+            $filasOC = $stmt->fetchAll();
+            $oc = $filasOC[0] ?? false;
             if (!$oc) { $pdo->rollBack(); responder(404, ['error' => 'La orden no existe.']); }
             $estadoActual = strtoupper((string)$oc['ESTADO_ORDEN']);
             if ($estadoActual !== $estado) {
@@ -1195,8 +1255,13 @@ try {
                 }
                 $pdo->prepare("UPDATE ORDENES_COMPRA SET ESTADO_ORDEN = ?, FECHA_CONFIRMACION = CASE WHEN ? = 'CONFIRMADA' AND FECHA_CONFIRMACION IS NULL THEN NOW() ELSE FECHA_CONFIRMACION END WHERE ID_ORDEN_COMPRA = ?")->execute([$estado, $estado, $ocId]);
                 // RECIBIDA es terminal: el stock se suma una sola vez al confirmar la recepción.
-                if ($estadoActual === 'CONFIRMADA' && $estado === 'RECIBIDA' && !empty($oc['ID_PRODUCTO'])) {
-                    $pdo->prepare('UPDATE PRODUCTO SET STOCK = STOCK + ? WHERE ID_PRODUCTO = ?')->execute([(int)$oc['CANTIDAD'], $oc['ID_PRODUCTO']]);
+                if ($estadoActual === 'CONFIRMADA' && $estado === 'RECIBIDA') {
+                    $actualizarStock = $pdo->prepare('UPDATE PRODUCTO SET STOCK = STOCK + ? WHERE ID_PRODUCTO = ?');
+                    foreach ($filasOC as $filaOC) {
+                        if (!empty($filaOC['ID_PRODUCTO'])) {
+                            $actualizarStock->execute([(int)$filaOC['CANTIDAD'], $filaOC['ID_PRODUCTO']]);
+                        }
+                    }
                 }
             }
             $stmt2 = $pdo->prepare(
@@ -1207,16 +1272,18 @@ try {
                  LEFT JOIN DETALLE_ORDEN_COMPRA d ON d.ID_ORDEN_COMPRA = oc.ID_ORDEN_COMPRA
                  LEFT JOIN PRODUCTO p ON p.ID_PRODUCTO = d.ID_PRODUCTO
                  LEFT JOIN V_ORDENES_TOTALES vt ON vt.ID_ORDEN_COMPRA = oc.ID_ORDEN_COMPRA
-                 WHERE oc.ID_ORDEN_COMPRA = ? LIMIT 1"
+                 WHERE oc.ID_ORDEN_COMPRA = ? ORDER BY d.ID_DETALLE_ORDEN"
             );
             $stmt2->execute([$ocId]);
-            $row = $stmt2->fetch();
+            $ordenesMapeadas = mapOCs($stmt2->fetchAll());
+            $orden = $ordenesMapeadas[0] ?? null;
+            if (!$orden) throw new RuntimeException('No se pudo recuperar la orden de compra actualizada.');
             $pdo->commit();
         } catch (Throwable $e) {
             if ($pdo->inTransaction()) $pdo->rollBack();
             throw $e;
         }
-        responder(200, ['orden' => mapOC($row)]);
+        responder(200, ['orden' => $orden]);
     }
 
     responder(404, ['error' => 'Ruta de API no encontrada.']);

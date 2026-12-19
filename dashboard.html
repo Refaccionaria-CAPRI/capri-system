@@ -18,6 +18,7 @@
     <button id="btn-adm-alta" onclick="irAdmin('adm-alta')">➕ Dar de Alta Producto</button>
     <button id="btn-adm-pedidos" onclick="irAdmin('adm-pedidos')">📋 Gestión de Pedidos</button>
     <button id="btn-adm-oc" onclick="irAdmin('adm-oc')">🧾 Elaborar Orden de Compra</button>
+    <button id="btn-adm-historico-oc" onclick="irAdmin('adm-historico-oc')">🗂️ Histórico de Órdenes</button>
     <button id="btn-adm-factura" onclick="irAdmin('adm-factura')">📄 Elaborar Factura</button>
     <button id="btn-adm-consulta" onclick="irAdmin('adm-consulta')">🔎 Consulta de Factura</button>
     <button id="btn-adm-almacenes" onclick="irAdmin('adm-almacenes')">🗄️ Almacenes del Sistema</button>
@@ -144,30 +145,26 @@
         <h2>Elaborar Orden de Compra</h2>
         <span class="process-pill">Datos completos de compra y proveedor</span>
       </div>
-      <div class="window-panel" style="max-width:780px;">
+      <div class="window-panel" style="max-width:960px;">
         <h3>Datos de la Orden de Compra</h3>
+        <div class="oc-items-panel">
+          <div class="oc-items-heading">
+            <div>
+              <h4>Productos solicitados</h4>
+              <p>Agrega varias partidas; cada producto debe aparecer una sola vez.</p>
+            </div>
+            <button id="btn-agregar-partida-oc" class="btn btn-outline btn-sm" type="button" onclick="agregarPartidaOC()">+ Agregar producto</button>
+          </div>
+          <div id="adm-oc-partidas" class="oc-items-list"></div>
+        </div>
         <div class="grid-2">
           <div class="form-group">
-            <label>Producto a reabastecer</label>
-            <select id="adm-oc-producto" onchange="actualizarCostoOC()"></select>
-          </div>
-          <div class="form-group">
-            <label>Proveedor</label>
+            <label for="adm-oc-proveedor">Proveedor</label>
             <select id="adm-oc-proveedor"></select>
           </div>
-        </div>
-        <div class="grid-3">
           <div class="form-group">
-            <label>Cantidad solicitada</label>
-            <input type="number" id="adm-oc-cantidad" value="10" min="1" oninput="calcularTotalOC()">
-          </div>
-          <div class="form-group">
-            <label>Costo unitario ($)</label>
-            <input type="number" id="adm-oc-costo" value="280" oninput="calcularTotalOC()">
-          </div>
-          <div class="form-group">
-            <label>Moneda</label>
-            <select id="adm-oc-moneda">
+            <label for="adm-oc-moneda">Moneda</label>
+            <select id="adm-oc-moneda" onchange="calcularTotalOC()">
               <option>MXN</option>
               <option>USD</option>
             </select>
@@ -175,15 +172,15 @@
         </div>
         <div class="grid-3">
           <div class="form-group">
-            <label>Fecha de emisión</label>
+            <label for="adm-oc-fecha-emision">Fecha de emisión</label>
             <input type="date" id="adm-oc-fecha-emision">
           </div>
           <div class="form-group">
-            <label>Fecha estimada de entrega</label>
+            <label for="adm-oc-fecha-entrega">Fecha estimada de entrega</label>
             <input type="date" id="adm-oc-fecha-entrega">
           </div>
           <div class="form-group">
-            <label>Condiciones de pago</label>
+            <label for="adm-oc-condiciones">Condiciones de pago</label>
             <select id="adm-oc-condiciones">
               <option>Contado</option>
               <option>Crédito 15 días</option>
@@ -192,16 +189,57 @@
           </div>
         </div>
         <div class="form-group">
-          <label>Observaciones / Instrucciones de envío</label>
+          <label for="adm-oc-obs">Observaciones / Instrucciones de envío</label>
           <textarea id="adm-oc-obs" rows="2" placeholder="Ej. Entregar en almacén central..."></textarea>
         </div>
-        <div style="background:var(--surface-2);padding:12px 14px;border-radius:10px;border:1px solid var(--border);margin-bottom:14px;font-size:0.9rem;">
-          <div style="display:flex;justify-content:space-between;"><span>Subtotal:</span><strong id="adm-oc-subtotal">$0</strong></div>
-          <div style="display:flex;justify-content:space-between;"><span>IVA (16%):</span><strong id="adm-oc-iva">$0</strong></div>
-          <div style="display:flex;justify-content:space-between;font-size:1.05rem;margin-top:6px;color:#f87171;"><span>Total:</span><strong id="adm-oc-total">$0</strong></div>
+        <div class="oc-totals">
+          <div><span>Subtotal:</span><strong id="adm-oc-subtotal">$0</strong></div>
+          <div><span>IVA (16%):</span><strong id="adm-oc-iva">$0</strong></div>
+          <div class="oc-grand-total"><span>Total:</span><strong id="adm-oc-total">$0</strong></div>
         </div>
-        <div style="display:flex;gap:10px;flex-wrap:wrap;">
-          <button class="btn btn-primary" onclick="confirmarOCAdmin()">Confirmar y Guardar Orden de Compra</button>
+        <div class="oc-form-actions">
+          <button class="btn btn-primary" type="button" onclick="confirmarOCAdmin()">Confirmar y Guardar Orden de Compra</button>
+        </div>
+        <div id="adm-oc-resultado" class="oc-created-result hidden" role="status" aria-live="polite"></div>
+      </div>
+    </section>
+
+    <!-- Histórico de órdenes de compra -->
+    <section id="win-adm-historico-oc" class="win-admin hidden">
+      <div class="section-header">
+        <h2>Histórico de Órdenes de Compra</h2>
+        <span class="process-pill">Consulta y descarga de órdenes registradas</span>
+      </div>
+      <div class="window-panel">
+        <h3>Órdenes anteriores</h3>
+        <div class="oc-history-filters">
+          <div class="form-group">
+            <label for="historial-oc-busqueda">Buscar</label>
+            <input id="historial-oc-busqueda" type="search" placeholder="Folio, proveedor o producto" oninput="renderTablaOC()">
+          </div>
+          <div class="form-group">
+            <label for="historial-oc-estado">Estado</label>
+            <select id="historial-oc-estado" onchange="renderTablaOC()">
+              <option value="">Todos los estados</option>
+              <option value="BORRADOR">Borrador</option>
+              <option value="CONFIRMADA">Confirmada</option>
+              <option value="RECIBIDA">Recibida</option>
+              <option value="CANCELADA">Cancelada</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="historial-oc-desde">Desde</label>
+            <input id="historial-oc-desde" type="date" onchange="renderTablaOC()">
+          </div>
+          <div class="form-group">
+            <label for="historial-oc-hasta">Hasta</label>
+            <input id="historial-oc-hasta" type="date" onchange="renderTablaOC()">
+          </div>
+          <button class="btn btn-outline" type="button" onclick="limpiarFiltrosHistorialOC()">Limpiar filtros</button>
+        </div>
+        <p id="historial-oc-resumen" class="oc-history-summary" role="status" aria-live="polite"></p>
+        <div class="oc-history-table-wrap">
+          <table class="data-table" id="tabla-oc"></table>
         </div>
       </div>
     </section>
@@ -308,15 +346,11 @@
     <section id="win-adm-almacenes" class="win-admin hidden">
       <div class="section-header">
         <h2>Almacenes del Sistema</h2>
-        <span class="process-pill">Facturas · Órdenes de Compra</span>
+        <span class="process-pill">Facturas</span>
       </div>
       <div class="window-panel" style="margin-bottom:20px;">
         <h3>Almacén de Facturas</h3>
         <div style="overflow-x:auto;"><table class="data-table" id="tabla-facturas"></table></div>
-      </div>
-      <div class="window-panel">
-        <h3>Almacén de Órdenes de Compra</h3>
-        <div style="overflow-x:auto;"><table class="data-table" id="tabla-oc"></table></div>
       </div>
     </section>
   </main>

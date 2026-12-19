@@ -68,23 +68,29 @@
   </aside>
 </div>
 <!-- ================= MODAL DE ACCESO Y REGISTRO ================= -->
-<div id="pantalla-login" class="login-screen hidden" role="presentation" onclick="cerrarLoginSiFondo(event)">
+<div id="pantalla-login" class="login-screen hidden" role="presentation" aria-hidden="true" onclick="cerrarLoginSiFondo(event)">
   <section class="login-card" role="dialog" aria-modal="true" aria-labelledby="login-titulo">
     <button class="login-close" type="button" aria-label="Cerrar" onclick="cerrarLogin()">&times;</button>
+    <div class="login-brand" aria-label="Capri, acceso a tu cuenta">
+      <span class="login-brand-mark" aria-hidden="true">C</span>
+      <span class="login-brand-copy"><strong>CAPRI</strong><small>Acceso a tu cuenta</small></span>
+    </div>
     <div class="login-tabs" role="tablist" aria-label="Acceso a Capri">
       <button id="tab-login" class="login-tab active" type="button" role="tab" aria-selected="true" aria-controls="panel-login" onclick="cambiarPestanaLogin('login')">Inicio de sesión</button>
       <button id="tab-registro" class="login-tab" type="button" role="tab" aria-selected="false" aria-controls="panel-registro" onclick="cambiarPestanaLogin('registro')">Registrarse</button>
     </div>
     <div id="panel-login" role="tabpanel" aria-labelledby="tab-login">
-      <h2 id="login-titulo">Inicia sesión en Capri</h2>
-      <p>Ingresa con el correo de tu cuenta o tu usuario de administrador.</p>
-      <div class="form-group"><label for="adm-usuario">Usuario</label><input type="text" id="adm-usuario" autocomplete="username" placeholder="Usuario"></div>
-      <div class="form-group"><label for="adm-password">Contraseña</label><input type="password" id="adm-password" autocomplete="current-password" placeholder="Contraseña" onkeydown="if(event.key==='Enter') verificarAccesoAdmin()"></div>
-      <button class="btn btn-primary" style="width:100%;" onclick="verificarAccesoAdmin()">Ingresar</button>
-      <div id="login-hint" class="login-hint">Inicia sesión con las credenciales configuradas para tu cuenta Capri.</div>
+      <h2 id="login-titulo">Bienvenido de nuevo</h2>
+      <p id="login-descripcion">Ingresa con tu usuario y contraseña para continuar.</p>
+      <form class="login-form" onsubmit="event.preventDefault(); verificarAccesoAdmin()">
+        <div class="form-group"><label for="adm-usuario">Usuario o correo electrónico</label><input type="text" id="adm-usuario" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="Tu usuario o correo" required></div>
+        <div class="form-group"><label for="adm-password">Contraseña</label><div class="password-field"><input type="password" id="adm-password" autocomplete="current-password" placeholder="Tu contraseña" required><button id="adm-password-toggle" class="password-toggle" type="button" aria-label="Mostrar contraseña" aria-controls="adm-password" aria-pressed="false" onclick="alternarVisibilidadContrasena('adm-password', this)"><span class="password-toggle-text">Mostrar</span></button></div></div>
+        <button class="btn btn-primary login-submit" type="submit">Ingresar</button>
+      </form>
+      <div id="login-hint" class="login-hint" role="status" aria-live="polite">Inicia sesión con las credenciales configuradas para tu cuenta Capri.</div>
     </div>
     <div id="panel-registro" class="hidden" role="tabpanel" aria-labelledby="tab-registro">
-      <h2>Crear cuenta de cliente</h2>
+      <h2 id="registro-titulo">Crea tu cuenta</h2>
       <p>Registra tus datos para realizar tus pedidos en Capri.</p>
       <form onsubmit="registrarCliente(event)">
         <div class="form-group"><label for="reg-nombre">Nombre completo</label><input id="reg-nombre" type="text" autocomplete="name" required></div>
