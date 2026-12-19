@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 80" role="img" aria-label="Stellantis">
+  <rect width="240" height="80" rx="12" fill="none"/>
+  <path d="M62 13 34 67h13l7-14h22l7 14h13L75 13H62Zm1 15 7 14H56l7-14h6Z" fill="#ef4444"/>
+  <text x="98" y="49" fill="#e5e7eb" font-family="Arial,Helvetica,sans-serif" font-size="24" font-weight="800" letter-spacing="-.5">STELLANTIS</text>
+</svg>

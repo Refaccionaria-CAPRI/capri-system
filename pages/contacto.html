@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="es">
 <head>
 <meta charset="UTF-8">
@@ -10,11 +10,18 @@
 <header>
   <a class="brand" href="../index.html#inicio" aria-label="Capri, ir al inicio"><div class="brand-badge">C</div><span>Capri <small style="font-weight:500;font-size:0.72rem;color:var(--muted);display:block;">Refacciones y Servicio</small></span></a>
   <nav class="main-nav" aria-label="Navegación principal"><a href="../index.html#inicio">Inicio</a><a href="catalogo.html">Catálogo</a><a href="nosotros.html">Nosotros</a><a href="contacto.html" aria-current="page">Contacto</a></nav>
-  <div class="header-right"><button id="theme-toggle" class="theme-toggle" type="button" onclick="toggleTheme()" aria-label="Cambiar tema">☾</button><a class="cart-btn" href="carrito.html">🛒 Carrito <span id="cart-count" class="cart-count">0</span></a><button id="btn-acceso-admin" class="btn-header" type="button" onclick="navegarInicioSesion()">Inicio de sesión</button><button id="btn-cuenta" class="account-trigger hidden" type="button" onclick="navegarInicioSesion()"><span id="account-trigger-avatar" class="account-avatar account-avatar-small">C</span><span id="account-trigger-name">Mi cuenta</span><span aria-hidden="true">⌄</span></button></div>
+  <div class="header-right"><button id="theme-toggle" class="theme-toggle" type="button" onclick="toggleTheme()" aria-label="Cambiar tema">☾</button><button class="cart-btn" type="button" onclick="abrirCarrito()">🛒 Carrito <span id="cart-count" class="cart-count">0</span></button><button id="btn-acceso-admin" class="btn-header" type="button" onclick="navegarInicioSesion()">Inicio de sesión</button><button id="btn-cuenta" class="account-trigger hidden" type="button" onclick="navegarInicioSesion()"><span id="account-trigger-avatar" class="account-avatar account-avatar-small">C</span><span id="account-trigger-name">Mi cuenta</span><span aria-hidden="true">⌄</span></button></div>
 </header>
-<nav class="mobile-bottom-nav" aria-label="Navegación rápida"><button type="button" onclick="navegarInicio()"><span>⌂</span><small>Inicio</small></button><button type="button" onclick="navegarCatalogo()"><span>▦</span><small>Catálogo</small></button><a class="mobile-cart" href="carrito.html"><span>🛒</span><small>Carrito</small><b id="mobile-cart-count">0</b></a><button type="button" onclick="navegarContacto()"><span>✉</span><small>Contacto</small></button><button id="mobile-account-button" type="button" onclick="navegarInicioSesion()"><span>♡</span><small>Iniciar sesión</small></button></nav>
+<nav class="mobile-bottom-nav" aria-label="Navegación rápida"><button type="button" onclick="navegarInicio()"><span>⌂</span><small>Inicio</small></button><button type="button" onclick="navegarCatalogo()"><span>▦</span><small>Catálogo</small></button><button class="mobile-cart" type="button" onclick="abrirCarrito()"><span>🛒</span><small>Carrito</small><b id="mobile-cart-count">0</b></button><button type="button" onclick="navegarContacto()"><span>✉</span><small>Contacto</small></button><button id="mobile-account-button" type="button" onclick="navegarInicioSesion()"><span>♡</span><small>Iniciar sesión</small></button></nav>
 <button id="mobile-theme-toggle" class="mobile-theme-toggle" type="button" onclick="toggleTheme()" aria-label="Cambiar tema">☾</button>
 
+<div id="carrito-overlay" class="cart-overlay hidden" onclick="cerrarCarritoSiFondo(event)">
+  <aside class="cart-drawer" role="dialog" aria-modal="true" aria-labelledby="cart-drawer-title">
+    <div class="cart-drawer-header"><div><span class="cart-drawer-kicker">TU COMPRA</span><h2 id="cart-drawer-title">Carrito</h2></div><button class="cart-drawer-close" type="button" aria-label="Cerrar carrito" onclick="cerrarCarrito()">&times;</button></div>
+    <div id="carrito-preview-lista" class="cart-drawer-content"></div>
+    <div class="cart-drawer-actions"><a class="btn btn-primary" href="carrito.html">Continuar y pagar</a><button class="btn btn-outline" type="button" onclick="cerrarCarrito()">Seguir comprando</button></div>
+  </aside>
+</div>
 <main id="contacto" class="info-page-main contact-page">
   <section class="info-hero contact-hero"><span class="home-kicker">ESTAMOS PARA AYUDARTE</span><h1>Hablemos de lo que necesitas.</h1><p>Escríbenos sobre una pieza, tu pedido o cualquier duda. También puedes encontrarnos en nuestras tiendas digitales.</p></section>
   <div class="contact-layout">
@@ -42,6 +49,11 @@
   </div>
 </main>
 <footer class="site-footer"><p>© Capri. <a href="nosotros.html">Sobre nosotros</a> · <a href="../index.html#inicio">Inicio</a></p></footer>
+<button id="cart-fab" class="cart-fab" type="button" onclick="abrirCarrito()" aria-label="Abrir carrito" title="Abrir carrito"><span aria-hidden="true">🛒</span><b id="cart-fab-count">0</b></button>
 <script src="../js/app.js"></script>
 </body>
 </html>
+
+
+
+

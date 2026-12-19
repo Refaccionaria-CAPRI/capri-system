@@ -1,4 +1,4 @@
-// ===================== ALMACENES DE DATOS =====================
+﻿// ===================== ALMACENES DE DATOS =====================
 const DB = {
   usuarios: [{ user: 'admin', pass: '1234' }],
   productos: [
@@ -14,9 +14,39 @@ const DB = {
     { id: 'PR02', nombre: 'Refacciones Industriales MX' },
     { id: 'PR03', nombre: 'Plásticos y Tuberías del Bajío' }
   ],
+  categorias: ['Bombas', 'Filtros', 'Tubería', 'Refacciones'],
+  metodosPago: ['Transferencia bancaria', 'Tarjeta de crédito', 'Efectivo contra entrega'],
   pedidos: [],
   clientes: [],
-  facturas: [],
+  facturas: [{
+    id: 'FAC-MUESTRA-001',
+    idInterno: 1,
+    fecha: fechaHoy(),
+    pedidoId: 'PED-MUESTRA-001',
+    pedidoIdInterno: 1,
+    rfc: 'CAPR900101ABC',
+    razon: 'Cliente Capri S.A. de C.V.',
+    regimen: '601',
+    cp: '64000',
+    uso: 'G03',
+    formaPago: '03',
+    metodoPago: 'PUE',
+    correo: 'facturacion@clientecapri.mx',
+    subtotal: 1200,
+    iva: 192,
+    total: 1392,
+    estado: 'MUESTRA',
+    cliente: 'Cliente de demostración',
+    esMuestra: true,
+    conceptos: [{
+      codigo: 'P001',
+      descripcion: 'Bomba de agua 1HP',
+      cantidad: 1,
+      precioUnitario: 1200,
+      descuento: 0,
+      importe: 1200
+    }]
+  }],
   ordenesCompra: []
 };
 
@@ -64,6 +94,132 @@ function desplazarCarrusel(id, direccion) {
   if (carrusel) carrusel.scrollBy({ left: direccion * Math.max(260, carrusel.clientWidth * 0.7), behavior: 'smooth' });
 }
 
+// ===================== CARRUSEL PRINCIPAL =====================
+let heroTimer = null;
+let heroIndex = 0;
+let heroDrag = null;
+
+function obtenerHeroTrack() {
+  return document.getElementById('hero-track');
+}
+
+function obtenerHeroSlides() {
+  return Array.from(document.querySelectorAll('#hero-track .hero-slide'));
+}
+
+function actualizarHeroUI() {
+  const track = obtenerHeroTrack();
+  const slides = obtenerHeroSlides();
+  if (!track || !slides.length) return;
+  const ancho = Math.max(1, track.clientWidth);
+  const indice = Math.max(0, Math.min(slides.length - 1, Math.round(track.scrollLeft / ancho)));
+  heroIndex = indice;
+  slides.forEach((slide, i) => slide.classList.toggle('active', i === indice));
+  document.querySelectorAll('.hero-dots button').forEach((dot, i) => {
+    dot.classList.toggle('active', i === indice);
+    if (i === indice) dot.setAttribute('aria-current', 'true');
+    else dot.removeAttribute('aria-current');
+  });
+}
+
+function irHero(indice, reiniciarTemporizador = true) {
+  const track = obtenerHeroTrack();
+  const slides = obtenerHeroSlides();
+  if (!track || !slides.length) return;
+  const destino = (indice + slides.length) % slides.length;
+  heroIndex = destino;
+  track.scrollTo({ left: destino * track.clientWidth, behavior: 'smooth' });
+  actualizarHeroUI();
+  if (reiniciarTemporizador) {
+    const carrusel = track.closest('.hero-carousel');
+    if (carrusel) carrusel.dataset.heroPausado = 'false';
+    reiniciarHeroTimer();
+  }
+}
+
+function moverHero(direccion) {
+  irHero(heroIndex + direccion);
+}
+
+function detenerHeroTimer() {
+  if (heroTimer) {
+    clearInterval(heroTimer);
+    heroTimer = null;
+  }
+}
+
+function reiniciarHeroTimer() {
+  detenerHeroTimer();
+  const carrusel = document.querySelector('.hero-carousel');
+  if (!carrusel || carrusel.dataset.heroPausado === 'true') return;
+  heroTimer = setInterval(() => irHero(heroIndex + 1, false), 15000);
+}
+
+function configurarHero() {
+  const track = obtenerHeroTrack();
+  if (!track || track.dataset.heroListo === 'true') return;
+  track.dataset.heroListo = 'true';
+  const carrusel = track.closest('.hero-carousel');
+
+  carrusel.addEventListener('mouseenter', () => {
+    carrusel.dataset.heroPausado = 'true';
+    detenerHeroTimer();
+  });
+  carrusel.addEventListener('mouseleave', () => {
+    carrusel.dataset.heroPausado = 'false';
+    reiniciarHeroTimer();
+  });
+  carrusel.addEventListener('focusin', () => {
+    carrusel.dataset.heroPausado = 'true';
+    detenerHeroTimer();
+  });
+  carrusel.addEventListener('focusout', (event) => {
+    if (!carrusel.contains(event.relatedTarget)) {
+      carrusel.dataset.heroPausado = 'false';
+      reiniciarHeroTimer();
+    }
+  });
+
+  track.addEventListener('scroll', () => {
+    clearTimeout(track._heroScrollTimer);
+    track._heroScrollTimer = setTimeout(actualizarHeroUI, 80);
+  }, { passive: true });
+
+  track.addEventListener('pointerdown', (event) => {
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    heroDrag = { id: event.pointerId, x: event.clientX, left: track.scrollLeft };
+    track.classList.add('dragging');
+    track.setPointerCapture?.(event.pointerId);
+    detenerHeroTimer();
+  });
+  track.addEventListener('pointermove', (event) => {
+    if (!heroDrag || heroDrag.id !== event.pointerId) return;
+    const desplazamiento = event.clientX - heroDrag.x;
+    if (Math.abs(desplazamiento) > 4) event.preventDefault();
+    track.scrollLeft = heroDrag.left - desplazamiento;
+  }, { passive: false });
+
+  const terminarArrastre = (event) => {
+    if (!heroDrag || heroDrag.id !== event.pointerId) return;
+    const desplazamiento = event.clientX - heroDrag.x;
+    track.classList.remove('dragging');
+    track.releasePointerCapture?.(event.pointerId);
+    heroDrag = null;
+    const ancho = Math.max(1, track.clientWidth);
+    let destino = Math.round(track.scrollLeft / ancho);
+    if (desplazamiento > ancho * 0.18) destino = heroIndex - 1;
+    if (desplazamiento < -ancho * 0.18) destino = heroIndex + 1;
+    irHero(destino);
+  };
+  track.addEventListener('pointerup', terminarArrastre);
+  track.addEventListener('pointercancel', terminarArrastre);
+  track.addEventListener('dragstart', (event) => event.preventDefault());
+  window.addEventListener('resize', () => irHero(heroIndex, false));
+
+  actualizarHeroUI();
+  reiniciarHeroTimer();
+}
+
 function cotizarPorWhatsApp(id) {
   const producto = DB.productos.find(p => p.id === id);
   if (!WHATSAPP_NUMBER) { toast('El número de WhatsApp está pendiente de configurar.'); return; }
@@ -84,25 +240,63 @@ function fechaHoy() {
   return new Date().toISOString().split('T')[0];
 }
 
-async function solicitarAPI(ruta, datos, metodo = 'GET') {
+async function solicitarAPI(ruta, datos, metodo = 'GET', parametros = {}) {
   const opciones = { method: metodo, credentials: 'same-origin', headers: {} };
   if (datos) {
     opciones.headers['Content-Type'] = 'application/json';
     opciones.body = JSON.stringify(datos);
   }
-  const response = await fetch(`${API_URL}?ruta=${encodeURIComponent(ruta)}`, opciones);
+  const query = new URLSearchParams({ ruta, ...parametros });
+  const response = await fetch(`${API_URL}?${query}`, opciones);
   const resultado = await response.json();
   if (!response.ok) throw new Error(resultado.error || 'No se pudo completar la solicitud.');
   return resultado;
 }
 
 async function cargarDatosMariaDB() {
-  const resultado = await solicitarAPI('productos');
-  DB.productos = resultado.productos;
-  DB.proveedores = resultado.proveedores;
+  let rol = '';
+  try {
+    const sesion = await solicitarAPI('session');
+    if (sesion.authenticated) rol = sesion.rol || '';
+  } catch (_) { /* La sesión pública no impide mostrar el catálogo. */ }
+  const [catalogos, inventario] = await Promise.all([
+    solicitarAPI('catalogos'),
+    solicitarAPI('productos', null, 'GET', rol === 'ADMIN' ? { todos: '1' } : {})
+  ]);
+  DB.categorias = catalogos.categorias?.length ? catalogos.categorias : DB.categorias;
+  DB.metodosPago = catalogos.metodosPago?.length ? catalogos.metodosPago : DB.metodosPago;
+  DB.proveedores = catalogos.proveedores?.length ? catalogos.proveedores : (inventario.proveedores || DB.proveedores);
+  DB.productos = inventario.productos || DB.productos;
+  DB.facturas = DB.facturas.filter(f => !f.esMuestra);
   apiConectada = true;
   const avisoLogin = document.getElementById('login-hint');
-  if (avisoLogin) avisoLogin.textContent = 'Acceso con el administrador configurado para MariaDB.';
+  if (avisoLogin) avisoLogin.textContent = 'Acceso con la base de datos MariaDB.';
+}
+
+async function cargarColeccion(ruta, claveRespuesta, claveDB = claveRespuesta) {
+  try {
+    const respuesta = await solicitarAPI(ruta);
+    DB[claveDB] = respuesta[claveRespuesta] || [];
+  } catch (error) {
+    console.warn(`No se pudo cargar ${ruta}:`, error.message);
+  }
+}
+
+async function cargarColeccionesAPI() {
+  if (!apiConectada) return;
+  if (usuarioActivo?.rol === 'ADMIN') {
+    await Promise.all([
+      cargarColeccion('pedidos', 'pedidos'),
+      cargarColeccion('facturas', 'facturas'),
+      cargarColeccion('ordenes-compra', 'ordenes', 'ordenesCompra')
+    ]);
+    return;
+  }
+  if (!usuarioActivo) return;
+  await Promise.all([
+    cargarColeccion('mis-pedidos', 'pedidos'),
+    cargarColeccion('facturas', 'facturas')
+  ]);
 }
 
 // ===================== NAVEGACIÓN / LOGIN =====================
@@ -198,7 +392,7 @@ async function restaurarSesion() {
       if (respuesta.authenticated) sesion = respuesta;
       localStorage.removeItem('capri-session');
     } catch (error) {
-      console.warn('No se pudo recuperar la sesiÃ³n Capri:', error.message);
+      console.warn('No se pudo recuperar la sesión Capri:', error.message);
     }
   } else {
     try { sesion = JSON.parse(localStorage.getItem('capri-session') || 'null'); }
@@ -418,12 +612,6 @@ async function verificarAccesoAdmin() {
       toast('Bienvenido, ' + usuarioActivo.nombre + '.');
       return;
     }
-    try {
-      const datosPedidos = await solicitarAPI('pedidos');
-      DB.pedidos = datosPedidos.pedidos;
-    } catch (error) {
-      toast(`La sesión inició, pero no se cargaron los pedidos: ${error.message}`);
-    }
     adminAutenticado = true;
     cerrarLogin();
     actualizarPanelCuenta();
@@ -508,7 +696,7 @@ function renderCatalogo(modo = 'cli') {
       const indice = imagenes.length ? ((indiceImagenProducto[p.id] || 0) % imagenes.length) : 0;
       const imagen = imagenes[indice];
       return `
-      <article class="product-card">
+      <article class="product-card ${p.disponible === false ? 'product-card-disabled' : ''}">
         <div class="product-gallery ${imagen ? '' : 'product-gallery-empty'}">
           ${imagen ? `<img src="${escaparHTML(urlImagenProducto(imagen))}" alt="${escaparHTML(p.nombre)}" loading="lazy">` : `<div class="product-image-placeholder"><span>CAPRI</span><small>${escaparHTML(p.categoria)}</small></div>`}
           ${imagenes.length > 1 ? `<button class="gallery-arrow gallery-prev" aria-label="Foto anterior" onclick="cambiarImagenProducto('${escaparHTML(p.id)}',${(indice + imagenes.length - 1) % imagenes.length})">‹</button><button class="gallery-arrow gallery-next" aria-label="Foto siguiente" onclick="cambiarImagenProducto('${escaparHTML(p.id)}',${(indice + 1) % imagenes.length})">›</button><span class="gallery-count">${indice + 1} / ${imagenes.length}</span>` : ''}
@@ -524,7 +712,11 @@ function renderCatalogo(modo = 'cli') {
           <span class="price">$${Number(p.precio || 0).toLocaleString('es-MX')}</span>
           ${esCli
             ? `<div class="product-actions"><button class="btn-whatsapp" onclick="cotizarPorWhatsApp('${escaparHTML(p.id)}')"><span aria-hidden="true">💬</span> Cotizar por WhatsApp</button><button class="btn btn-primary btn-sm" ${p.stock <= 0 ? 'disabled' : ''} onclick="agregarAlCarrito('${escaparHTML(p.id)}')">+ Agregar al carrito</button></div>`
-            : `<span class="pill pill-red">Inventario</span>`}
+            : `<div class="product-admin-actions">
+                <span class="pill ${p.disponible === false ? 'pill-warn' : 'pill-ok'}">${p.disponible === false ? 'Baja' : 'Activo'}</span>
+                <button class="btn btn-outline btn-sm" type="button" onclick="abrirEdicionProductoAdmin('${escaparHTML(p.id)}')">Editar</button>
+                <button class="btn ${p.disponible === false ? 'btn-outline' : 'btn-danger'} btn-sm" type="button" onclick="cambiarDisponibilidadProductoAdmin('${escaparHTML(p.id)}', this)">${p.disponible === false ? 'Reactivar' : 'Dar de baja'}</button>
+              </div>`}
         </div>
       </article>`;
     }).join('');
@@ -539,7 +731,7 @@ function renderTablaInventario() {
     <thead>
       <tr>
         <th>SKU</th><th>Producto</th><th>Categoría</th><th>Marca/Modelo</th>
-        <th>Costo</th><th>Precio</th><th>Margen</th><th>Stock</th><th>Mín.</th><th>Proveedor</th>
+        <th>Costo</th><th>Precio</th><th>Margen</th><th>Stock</th><th>Mín.</th><th>Proveedor</th><th>Estado</th>
       </tr>
     </thead>
     <tbody>
@@ -557,6 +749,7 @@ function renderTablaInventario() {
           <td><span class="pill ${p.stock <= p.stockMin ? 'pill-warn' : 'pill-ok'}">${p.stock}</span></td>
           <td>${p.stockMin || 0}</td>
           <td>${prov ? prov.nombre : '—'}</td>
+          <td><span class="pill ${p.disponible === false ? 'pill-warn' : 'pill-ok'}">${p.disponible === false ? 'Baja' : 'Activo'}</span></td>
         </tr>`;
       }).join('')}
     </tbody>`;
@@ -580,7 +773,7 @@ function agregarAlCarrito(id) {
 function actualizarCarritoUI() {
   const totalItems = carrito.reduce((s, i) => s + i.cant, 0);
   localStorage.setItem('capri-carrito', JSON.stringify(carrito));
-  ['cart-count', 'mobile-cart-count'].forEach(id => {
+  ['cart-count', 'mobile-cart-count', 'cart-fab-count'].forEach(id => {
     const contador = document.getElementById(id);
     if (contador) contador.textContent = totalItems;
   });
@@ -711,63 +904,334 @@ async function registrarPedidoCliente() {
 }
 
 // ===================== FACTURACIÓN CLIENTE =====================
-function elaborarFacturaCliente() {
+function datosFacturaFormulario(prefijo, pedido) {
+  return {
+    pedidoId: pedido?.id || '',
+    rfc: document.getElementById(`${prefijo}-fact-rfc`).value.trim() || pedido?.rfc || '',
+    razon: document.getElementById(`${prefijo}-fact-razon`).value.trim(),
+    regimen: document.getElementById(`${prefijo}-fact-regimen`).value,
+    cp: document.getElementById(`${prefijo}-fact-cp`).value.trim(),
+    uso: document.getElementById(`${prefijo}-fact-uso`).value,
+    formaPago: document.getElementById(`${prefijo}-fact-forma`).value,
+    metodoPago: prefijo === 'cli' ? 'PUE' : document.getElementById('adm-fact-metodo').value,
+    correo: document.getElementById(`${prefijo}-fact-correo`).value.trim()
+  };
+}
+
+function conceptosFacturaDesdePedido(pedido) {
+  return (pedido.items || []).map(item => ({
+    codigo: item.id,
+    descripcion: item.nombre,
+    cantidad: item.cant,
+    precioUnitario: item.precio,
+    descuento: 0,
+    importe: item.cant * item.precio
+  }));
+}
+
+function renderTarjetaFactura(factura, esAdmin = false) {
+  const estado = String(factura.estado || 'PENDIENTE').toUpperCase();
+  const estadoClase = estado === 'CANCELADA' ? 'pill-red' : (factura.esMuestra ? 'pill-warn' : 'pill-ok');
+  const etiquetaEstado = factura.esMuestra
+    ? `Factura de muestra${estado === 'CANCELADA' ? ' · CANCELADA' : ''}`
+    : estado;
+  return `
+    <article class="invoice-result-card">
+      <div class="invoice-result-heading">
+        <div><strong>${escaparHTML(factura.id)}</strong> · Pedido ${escaparHTML(factura.pedidoId)}</div>
+        <span class="pill ${estadoClase}">${escaparHTML(etiquetaEstado)}</span>
+      </div>
+      <div class="invoice-result-details">
+        <div>Fecha: ${escaparHTML(factura.fecha)} · Cliente: <strong>${escaparHTML(factura.cliente || factura.razon)}</strong></div>
+        <div>RFC: <strong>${escaparHTML(factura.rfc)}</strong> · Razón social: ${escaparHTML(factura.razon)}</div>
+        <div>Subtotal: $${Number(factura.subtotal || 0).toLocaleString('es-MX')} · IVA: $${Number(factura.iva || 0).toLocaleString('es-MX')} · <strong>Total: $${Number(factura.total || 0).toLocaleString('es-MX')}</strong></div>
+      </div>
+      <div class="invoice-result-actions">
+        <button class="btn btn-primary btn-sm" type="button" onclick="descargarFactura('${escaparHTML(factura.id)}')">Descargar factura (PDF)</button>
+        ${esAdmin && estado !== 'CANCELADA' ? `<button class="btn btn-danger btn-sm" type="button" onclick="cancelarFacturaAdmin('${escaparHTML(factura.id)}', this)">Cancelar factura</button>` : ''}
+      </div>
+    </article>`;
+}
+
+function mostrarFacturaGenerada(factura, prefijo) {
+  const confirmacion = document.getElementById(`${prefijo}-factura-creada`);
+  if (confirmacion) {
+    confirmacion.classList.remove('hidden');
+    confirmacion.innerHTML = `<h3>Factura ${escaparHTML(factura.id)} generada correctamente</h3>${renderTarjetaFactura(factura, prefijo === 'adm')}`;
+  }
+
+  if (prefijo === 'cli') {
+    const busqueda = document.getElementById('cli-buscar-factura');
+    if (busqueda) busqueda.value = factura.id;
+    renderResultadoFacturasCliente([factura], document.getElementById('cli-resultado-facturas'));
+  } else {
+    const busqueda = document.getElementById('adm-buscar-criterio');
+    if (busqueda) busqueda.value = factura.id;
+    renderResultadoFacturasAdmin([factura], document.getElementById('adm-buscar-resultado'));
+  }
+}
+
+function descargarFactura(id) {
+  const factura = DB.facturas.find(f => f.id === id);
+  if (!factura) { toast('No se encontró la factura para descargar.'); return; }
+
+  const conceptos = Array.isArray(factura.conceptos) ? factura.conceptos : [];
+  const avisoCancelada = String(factura.estado || '').toUpperCase() === 'CANCELADA'
+    ? '<div class="notice notice-cancelled"><strong>FACTURA CANCELADA</strong></div>'
+    : '';
+  const avisoMuestra = factura.esMuestra
+    ? '<div class="notice"><strong>Factura de demostración; no corresponde a una transacción real.</strong></div>'
+    : '';
+  const filasConceptos = conceptos.length
+    ? conceptos.map(concepto => `
+        <tr>
+          <td>${escaparHTML(concepto.codigo)}</td>
+          <td>${escaparHTML(concepto.descripcion)}</td>
+          <td class="number">${Number(concepto.cantidad || 0)}</td>
+          <td class="number">${formatearMonedaFactura(concepto.precioUnitario)}</td>
+          <td class="number">${formatearMonedaFactura(concepto.descuento)}</td>
+          <td class="number">${formatearMonedaFactura(concepto.importe)}</td>
+        </tr>`).join('')
+    : '<tr><td colspan="6">Sin conceptos disponibles para esta factura.</td></tr>';
+  const pagina = window.open('', '_blank');
+  if (!pagina) { toast('Permite las ventanas emergentes para imprimir o guardar la factura como PDF.'); return; }
+
+  const html = `<!doctype html>
+    <html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>Factura ${escaparHTML(factura.id)} - Capri</title>
+      <style>
+        *{box-sizing:border-box}body{margin:0;padding:24px;color:#18181b;font:14px/1.45 Arial,sans-serif;background:#f4f4f5}
+        main{max-width:900px;margin:20px auto;padding:36px;background:#fff;border:1px solid #e4e4e7}
+        header,.invoice-top,.invoice-columns,.totals{display:flex;justify-content:space-between;gap:24px}
+        header{align-items:flex-start;padding-bottom:22px;border-bottom:2px solid #dc2626}
+        h1{margin:0;color:#991b1b;font-size:26px}h2{margin:0 0 8px;font-size:15px}
+        .brand{font-size:23px;font-weight:800;letter-spacing:.08em}.muted{color:#52525b}
+        .folio{text-align:right}.folio strong{display:block;color:#991b1b;font-size:19px}
+        .notice{margin:20px 0;padding:12px 14px;border:1px solid #f59e0b;background:#fffbeb;color:#78350f}
+        .notice-cancelled{border-color:#dc2626;background:#fef2f2;color:#991b1b}
+        .invoice-columns{margin:22px 0}.invoice-columns section{flex:1}
+        table{width:100%;border-collapse:collapse;margin:22px 0}th,td{padding:9px 8px;border-bottom:1px solid #e4e4e7;text-align:left}
+        th{background:#f4f4f5;font-size:12px;text-transform:uppercase}.number{text-align:right;white-space:nowrap}
+        .totals{justify-content:flex-end}.totals table{width:min(330px,100%);margin:0}
+        .totals td{border:0;padding:5px}.grand-total{color:#991b1b;font-size:17px;font-weight:800}
+        footer{margin-top:30px;padding-top:14px;border-top:1px solid #e4e4e7;color:#52525b;font-size:12px}
+        .print-toolbar{max-width:900px;margin:16px auto;text-align:right}
+        .print-toolbar button{padding:10px 16px;border:0;border-radius:7px;background:#dc2626;color:#fff;font-weight:700;cursor:pointer}
+        @page{size:auto;margin:16mm}
+        @media print{body{padding:0;background:#fff}main{max-width:none;margin:0;padding:0;border:0}.print-toolbar{display:none}}
+      </style>
+    </head><body>
+      <div class="print-toolbar"><button type="button" onclick="window.print()">Imprimir / Guardar como PDF</button></div>
+      <main>
+        <header><div><div class="brand">CAPRI</div><div class="muted">Factura informativa</div></div>
+          <div class="folio"><h1>Factura</h1><strong>${escaparHTML(factura.id)}</strong><span>Fecha: ${escaparHTML(factura.fecha)}</span></div>
+        </header>
+        <div class="notice"><strong>Documento informativo; no es un CFDI timbrado y no tiene validez fiscal.</strong>
+          Este resumen no sustituye el comprobante fiscal emitido por un proveedor autorizado.</div>
+        ${avisoCancelada}
+        ${avisoMuestra}
+        <div class="invoice-columns">
+          <section><h2>Datos del cliente</h2><div>${escaparHTML(factura.cliente || factura.razon)}</div>
+            <div>Razón social: ${escaparHTML(factura.razon)}</div><div>RFC: ${escaparHTML(factura.rfc)}</div>
+            <div>Régimen fiscal: ${escaparHTML(factura.regimen)}</div><div>Código postal: ${escaparHTML(factura.cp)}</div>
+          </section>
+          <section><h2>Datos de facturación</h2><div>Pedido: ${escaparHTML(factura.pedidoId)}</div>
+            <div>Uso CFDI: ${escaparHTML(factura.uso)}</div><div>Forma de pago: ${escaparHTML(factura.formaPago)}</div>
+            <div>Método de pago: ${escaparHTML(factura.metodoPago)}</div><div>Correo: ${escaparHTML(factura.correo)}</div>
+          </section>
+        </div>
+        <table><thead><tr><th>SKU</th><th>Descripción</th><th class="number">Cant.</th><th class="number">Precio unit.</th><th class="number">Descuento</th><th class="number">Importe</th></tr></thead>
+          <tbody>${filasConceptos}</tbody></table>
+        <div class="totals"><table>
+          <tr><td>Subtotal</td><td class="number">${formatearMonedaFactura(factura.subtotal)}</td></tr>
+          <tr><td>IVA</td><td class="number">${formatearMonedaFactura(factura.iva)}</td></tr>
+          <tr class="grand-total"><td>Total</td><td class="number">${formatearMonedaFactura(factura.total)}</td></tr>
+        </table></div>
+        <footer>Capri · Representación informativa generada por el sistema. No sustituye una factura CFDI válida.</footer>
+      </main>
+      <script>window.addEventListener('load',()=>{window.focus();window.print();});</script>
+    </body></html>`;
+  pagina.opener = null;
+  pagina.document.open();
+  pagina.document.write(html);
+  pagina.document.close();
+}
+
+function formatearMonedaFactura(valor) {
+  return '$' + Number(valor || 0).toLocaleString('es-MX', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+}
+
+async function elaborarFacturaCliente() {
   const pedidoId = document.getElementById('cli-pedido-facturar').value;
   if (!pedidoId) { toast('No hay pedidos pendientes de facturar.'); return; }
   const pedido = DB.pedidos.find(p => p.id === pedidoId);
   if (!pedido) return;
+  const datos = datosFacturaFormulario('cli', pedido);
+
+  if (apiConectada) {
+    try {
+      const resultado = await solicitarAPI('facturas', datos, 'POST');
+      DB.facturas.push(resultado.factura);
+      pedido.facturado = true;
+      toast(`Factura ${resultado.factura.id} registrada.`);
+      await cargarColeccionesAPI();
+      mostrarFacturaGenerada(resultado.factura, 'cli');
+      refrescarTodo();
+    } catch (error) {
+      toast(error.message);
+    }
+    return;
+  }
 
   const factura = {
     id: 'FAC-' + String(DB.facturas.length + 1).padStart(3, '0'),
     fecha: fechaHoy(),
     pedidoId: pedido.id,
-    rfc: document.getElementById('cli-fact-rfc').value.trim() || pedido.rfc,
-    razon: document.getElementById('cli-fact-razon').value.trim(),
-    regimen: document.getElementById('cli-fact-regimen').value,
-    cp: document.getElementById('cli-fact-cp').value.trim(),
-    uso: document.getElementById('cli-fact-uso').value,
-    formaPago: document.getElementById('cli-fact-forma').value,
+    rfc: datos.rfc,
+    razon: datos.razon,
+    regimen: datos.regimen,
+    cp: datos.cp,
+    uso: datos.uso,
+    formaPago: datos.formaPago,
     metodoPago: 'PUE - Pago en una sola exhibición',
-    correo: document.getElementById('cli-fact-correo').value.trim(),
+    correo: datos.correo,
     subtotal: pedido.subtotal,
     iva: pedido.iva,
     total: pedido.total,
-    estado: 'Timbrada'
+    estado: 'Timbrada',
+    cliente: pedido.cliente,
+    conceptos: conceptosFacturaDesdePedido(pedido)
   };
   pedido.facturado = true;
   DB.facturas.push(factura);
   toast(`Factura ${factura.id} elaborada y timbrada.`);
+  mostrarFacturaGenerada(factura, 'cli');
   refrescarTodo();
 }
 
-function consultarFacturaCliente() {
-  const q = (document.getElementById('cli-buscar-factura').value || '').trim().toLowerCase();
-  const cont = document.getElementById('cli-resultado-facturas');
-  const encontradas = DB.facturas.filter(f =>
-    f.rfc.toLowerCase().includes(q) || f.pedidoId.toLowerCase().includes(q) || f.id.toLowerCase().includes(q) || f.razon.toLowerCase().includes(q)
-  );
+function renderResultadoFacturasCliente(encontradas, cont) {
+  if (!cont) return;
   if (!encontradas.length) {
     cont.innerHTML = '<span class="pill pill-warn">Sin resultados</span> No se encontraron facturas.';
     return;
   }
-  cont.innerHTML = encontradas.map(f => `
-    <div style="background:var(--surface-2);padding:12px;border-radius:10px;border:1px solid var(--border);margin-bottom:10px;">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-        <strong style="color:#f87171;">${f.id}</strong>
-        <span class="pill pill-ok">${f.estado}</span>
-      </div>
-      <div style="font-size:0.84rem;color:var(--muted);line-height:1.5;">
-        <div>Pedido: <strong>${f.pedidoId}</strong> · Fecha: ${f.fecha}</div>
-        <div>RFC: <strong>${f.rfc}</strong> · Razón: ${f.razon}</div>
-        <div>Régimen: ${f.regimen} · CP: ${f.cp}</div>
-        <div>Uso CFDI: ${f.uso} · Forma pago: ${f.formaPago}</div>
-        <div>Subtotal: $${f.subtotal.toLocaleString()} · IVA: $${f.iva.toLocaleString()} · <strong style="color:#f87171;">Total: $${f.total.toLocaleString()}</strong></div>
-      </div>
-    </div>
-  `).join('');
+  cont.innerHTML = encontradas.map(factura => renderTarjetaFactura(factura)).join('');
+}
+
+async function consultarFacturaCliente() {
+  const q = (document.getElementById('cli-buscar-factura').value || '').trim();
+  const cont = document.getElementById('cli-resultado-facturas');
+  if (!cont) return;
+  if (apiConectada) {
+    try {
+      const resultado = await solicitarAPI('facturas', null, 'GET', { q });
+      DB.facturas = resultado.facturas || [];
+      renderResultadoFacturasCliente(DB.facturas, cont);
+    } catch (error) {
+      cont.innerHTML = `<span class="pill pill-warn">Error</span> ${escaparHTML(error.message)}`;
+    }
+    return;
+  }
+  const busqueda = q.toLowerCase();
+  const encontradas = DB.facturas.filter(f =>
+    f.rfc.toLowerCase().includes(busqueda) || f.pedidoId.toLowerCase().includes(busqueda) || f.id.toLowerCase().includes(busqueda) || f.razon.toLowerCase().includes(busqueda)
+  );
+  renderResultadoFacturasCliente(encontradas, cont);
 }
 
 // ===================== ADMIN: ALTA PRODUCTO =====================
+function abrirEdicionProductoAdmin(id) {
+  const producto = DB.productos.find(p => p.id === id);
+  const modal = document.getElementById('modal-editar-producto');
+  if (!producto || !modal) return;
+
+  document.getElementById('editar-prod-id').value = producto.id;
+  document.getElementById('editar-prod-nombre').value = producto.nombre || '';
+  poblarSelectOpciones(document.getElementById('editar-prod-cat'), DB.categorias);
+  document.getElementById('editar-prod-cat').value = producto.categoria || '';
+  const proveedor = document.getElementById('editar-prod-proveedor');
+  proveedor.innerHTML = `<option value="">Sin proveedor</option>` + DB.proveedores.map(p =>
+    `<option value="${escaparHTML(p.id)}">${escaparHTML(p.nombre)}</option>`
+  ).join('');
+  proveedor.value = producto.proveedorId || '';
+  document.getElementById('editar-prod-marca').value = producto.marca || '';
+  document.getElementById('editar-prod-modelo').value = producto.modelo || '';
+  document.getElementById('editar-prod-carac').value = producto.caracteristicas || '';
+  document.getElementById('editar-prod-costo').value = Number(producto.costo || 0);
+  document.getElementById('editar-prod-precio').value = Number(producto.precio || 0);
+  document.getElementById('editar-prod-stock').value = Number(producto.stock || 0);
+  document.getElementById('editar-prod-stock-min').value = Number(producto.stockMin || 0);
+  modal.showModal();
+}
+
+function cerrarEdicionProductoAdmin() {
+  document.getElementById('modal-editar-producto')?.close();
+}
+
+async function guardarEdicionProductoAdmin(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  if (!form.reportValidity()) return;
+
+  const datos = {
+    id: document.getElementById('editar-prod-id').value,
+    nombre: document.getElementById('editar-prod-nombre').value.trim(),
+    categoria: document.getElementById('editar-prod-cat').value,
+    proveedorId: document.getElementById('editar-prod-proveedor').value,
+    marca: document.getElementById('editar-prod-marca').value.trim(),
+    modelo: document.getElementById('editar-prod-modelo').value.trim(),
+    caracteristicas: document.getElementById('editar-prod-carac').value.trim(),
+    costo: Number(document.getElementById('editar-prod-costo').value),
+    precio: Number(document.getElementById('editar-prod-precio').value),
+    stock: Number(document.getElementById('editar-prod-stock').value),
+    stockMin: Number(document.getElementById('editar-prod-stock-min').value)
+  };
+  const producto = DB.productos.find(p => p.id === datos.id);
+  if (!producto) { toast('No se encontró el producto seleccionado.'); return; }
+
+  try {
+    let actualizado = {...producto, ...datos};
+    if (apiConectada) {
+      const resultado = await solicitarAPI('productos', datos, 'PUT');
+      if (resultado.producto?.id !== datos.id) throw new Error('La API no confirmó la actualización del producto.');
+      actualizado = {...producto, ...resultado.producto, disponible: producto.disponible !== false};
+    }
+    DB.productos = DB.productos.map(p => p.id === datos.id ? actualizado : p);
+    cerrarEdicionProductoAdmin();
+    toast(`Producto ${datos.id} actualizado.`);
+    refrescarTodo();
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
+async function cambiarDisponibilidadProductoAdmin(id, boton) {
+  const producto = DB.productos.find(p => p.id === id);
+  if (!producto) { toast('No se encontró el producto seleccionado.'); return; }
+  const activo = producto.disponible !== false;
+  const accion = activo ? 'dar de baja' : 'reactivar';
+  if (!window.confirm(`¿Deseas ${accion} el producto ${producto.nombre}?`)) return;
+
+  if (boton) boton.disabled = true;
+  try {
+    if (apiConectada) {
+      if (activo) {
+        const resultado = await solicitarAPI('productos', {id}, 'DELETE');
+        if (resultado.disponible !== false) throw new Error('La API no confirmó la baja del producto.');
+      } else {
+        const resultado = await solicitarAPI('productos', {id, disponible: true}, 'PUT');
+        if (resultado.producto?.id !== id) throw new Error('La API no confirmó la reactivación del producto.');
+      }
+    }
+    producto.disponible = !activo;
+    toast(`Producto ${id} ${activo ? 'dado de baja' : 'reactivado'}.`);
+    refrescarTodo();
+  } catch (error) {
+    if (boton) boton.disabled = false;
+    toast(error.message);
+  }
+}
+
 async function altaProductoAdmin() {
   const id = document.getElementById('adm-prod-id').value.trim() || ('P' + String(DB.productos.length + 1).padStart(3, '0'));
   const nombre = document.getElementById('adm-prod-nombre').value.trim();
@@ -841,7 +1305,7 @@ function calcularTotalOC() {
   document.getElementById('adm-oc-total').textContent = '$' + total.toLocaleString();
 }
 
-function confirmarOCAdmin() {
+async function confirmarOCAdmin() {
   const prodId = document.getElementById('adm-oc-producto').value;
   const provId = document.getElementById('adm-oc-proveedor').value;
   const cant = parseInt(document.getElementById('adm-oc-cantidad').value, 10) || 0;
@@ -850,24 +1314,47 @@ function confirmarOCAdmin() {
   const prov = DB.proveedores.find(p => p.id === provId);
   if (!prod || !prov || cant <= 0) { toast('Completa los datos de la orden.'); return; }
 
+  const datos = {
+    proveedorId: provId,
+    productoId: prodId,
+    cantidad: cant,
+    costoUnitario: costo,
+    fechaEntrega: document.getElementById('adm-oc-fecha-entrega').value || fechaHoy(),
+    moneda: document.getElementById('adm-oc-moneda').value,
+    condiciones: document.getElementById('adm-oc-condiciones').value,
+    observaciones: document.getElementById('adm-oc-obs').value.trim()
+  };
+
+  if (apiConectada) {
+    try {
+      const resultado = await solicitarAPI('ordenes-compra', datos, 'POST');
+      DB.ordenesCompra.push(resultado.orden);
+      document.getElementById('adm-oc-obs').value = '';
+      toast(`Orden ${resultado.orden.id} guardada por $${Number(resultado.orden.total).toLocaleString()}.`);
+      refrescarTodo();
+    } catch (error) {
+      toast(error.message);
+    }
+    return;
+  }
+
   const subtotal = cant * costo;
   const iva = subtotal * 0.16;
   const total = subtotal + iva;
-
   const oc = {
     id: 'OC-' + String(DB.ordenesCompra.length + 1).padStart(3, '0'),
     fechaEmision: document.getElementById('adm-oc-fecha-emision').value || fechaHoy(),
-    fechaEntrega: document.getElementById('adm-oc-fecha-entrega').value || fechaHoy(),
+    fechaEntrega: datos.fechaEntrega,
     productoId: prod.id,
     producto: prod.nombre,
     proveedor: prov.nombre,
     cantidad: cant,
     costoUnitario: costo,
-    moneda: document.getElementById('adm-oc-moneda').value,
-    condiciones: document.getElementById('adm-oc-condiciones').value,
-    observaciones: document.getElementById('adm-oc-obs').value.trim(),
+    moneda: datos.moneda,
+    condiciones: datos.condiciones,
+    observaciones: datos.observaciones,
     subtotal, iva, total,
-    estado: 'Emitida'
+    estado: 'CONFIRMADA'
   };
   DB.ordenesCompra.push(oc);
   document.getElementById('adm-oc-obs').value = '';
@@ -875,59 +1362,158 @@ function confirmarOCAdmin() {
   refrescarTodo();
 }
 
+async function cambiarEstadoOC(id, estado) {
+  if (!apiConectada) { toast('El cambio de estado requiere MariaDB.'); return; }
+  try {
+    const resultado = await solicitarAPI('ordenes-compra', { id, estado }, 'PUT');
+    const indice = DB.ordenesCompra.findIndex(o => o.id === id);
+    if (indice >= 0) DB.ordenesCompra[indice] = resultado.orden;
+    toast(`Orden ${id}: ${estado}.`);
+    if (estado === 'RECIBIDA') {
+      const inventario = await solicitarAPI('productos', null, 'GET', { todos: '1' });
+      DB.productos = inventario.productos || DB.productos;
+    }
+    refrescarTodo();
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
 // ===================== ADMIN: FACTURACIÓN =====================
-function elaborarFacturaAdmin() {
+async function elaborarFacturaAdmin() {
   const pedidoId = document.getElementById('adm-fact-pedido').value;
   if (!pedidoId) { toast('No hay pedidos disponibles.'); return; }
   const pedido = DB.pedidos.find(p => p.id === pedidoId);
   if (!pedido) return;
   if (pedido.facturado) { toast('Ese pedido ya fue facturado.'); return; }
+  const datos = datosFacturaFormulario('adm', pedido);
+
+  if (apiConectada) {
+    try {
+      const resultado = await solicitarAPI('facturas', datos, 'POST');
+      DB.facturas.push(resultado.factura);
+      pedido.facturado = true;
+      toast(`Factura ${resultado.factura.id} registrada por Admin.`);
+      await cargarColeccionesAPI();
+      mostrarFacturaGenerada(resultado.factura, 'adm');
+      refrescarTodo();
+    } catch (error) {
+      toast(error.message);
+    }
+    return;
+  }
 
   const factura = {
     id: 'FAC-' + String(DB.facturas.length + 1).padStart(3, '0'),
     fecha: fechaHoy(),
     pedidoId: pedido.id,
-    rfc: document.getElementById('adm-fact-rfc').value.trim() || pedido.rfc,
-    razon: document.getElementById('adm-fact-razon').value.trim(),
-    regimen: document.getElementById('adm-fact-regimen').value,
-    cp: document.getElementById('adm-fact-cp').value.trim(),
-    uso: document.getElementById('adm-fact-uso').value,
-    metodoPago: document.getElementById('adm-fact-metodo').value,
-    formaPago: document.getElementById('adm-fact-forma').value,
-    correo: document.getElementById('adm-fact-correo').value.trim(),
+    rfc: datos.rfc,
+    razon: datos.razon,
+    regimen: datos.regimen,
+    cp: datos.cp,
+    uso: datos.uso,
+    metodoPago: datos.metodoPago,
+    formaPago: datos.formaPago,
+    correo: datos.correo,
     subtotal: pedido.subtotal,
     iva: pedido.iva,
     total: pedido.total,
-    estado: 'Timbrada'
+    estado: 'Timbrada',
+    cliente: pedido.cliente,
+    conceptos: conceptosFacturaDesdePedido(pedido)
   };
   pedido.facturado = true;
   DB.facturas.push(factura);
   toast(`Factura ${factura.id} elaborada por Admin.`);
+  mostrarFacturaGenerada(factura, 'adm');
   refrescarTodo();
 }
 
-function consultarFacturaAdmin() {
-  const q = (document.getElementById('adm-buscar-criterio').value || '').trim().toLowerCase();
-  const estado = document.getElementById('adm-buscar-estado').value;
-  const cont = document.getElementById('adm-buscar-resultado');
-  const encontradas = DB.facturas.filter(f => {
-    const matchQ = f.rfc.toLowerCase().includes(q) || f.pedidoId.toLowerCase().includes(q) || f.id.toLowerCase().includes(q) || f.razon.toLowerCase().includes(q);
-    const matchEstado = !estado || f.estado === estado;
-    return matchQ && matchEstado;
-  });
+function renderResultadoFacturasAdmin(encontradas, cont) {
+  if (!cont) return;
   if (!encontradas.length) {
     cont.innerHTML = '<span class="pill pill-warn">Sin resultados</span>';
     return;
   }
-  cont.innerHTML = encontradas.map(f => `
-    <div style="margin-bottom:10px;padding-bottom:8px;border-bottom:1px solid var(--border);">
-      <strong style="color:#f87171;">${f.id}</strong> · Pedido ${f.pedidoId} · RFC ${f.rfc} · ${f.razon}
-      <div style="font-size:0.8rem;color:var(--muted);">Subtotal $${f.subtotal.toLocaleString()} · IVA $${f.iva.toLocaleString()} · <strong style="color:#f87171;">Total $${f.total.toLocaleString()}</strong> · ${f.estado}</div>
-    </div>
-  `).join('');
+  cont.innerHTML = encontradas.map(factura => renderTarjetaFactura(factura, true)).join('');
+}
+
+async function cancelarFacturaAdmin(id, boton) {
+  const factura = DB.facturas.find(f => f.id === id);
+  if (!factura) { toast('No se encontró la factura seleccionada.'); return; }
+  if (String(factura.estado || '').toUpperCase() === 'CANCELADA') {
+    toast('La factura ya está cancelada.');
+    return;
+  }
+  if (!window.confirm(`¿Cancelar la factura ${id}? Se conservará en el historial y el pedido asociado seguirá marcado como facturado.`)) return;
+
+  if (boton) boton.disabled = true;
+  try {
+    if (apiConectada) {
+      const resultado = await solicitarAPI('facturas', {id}, 'PATCH');
+      if (resultado.id !== id || resultado.estado !== 'CANCELADA') {
+        throw new Error('La API no confirmó la cancelación de la factura.');
+      }
+    }
+
+    factura.estado = 'CANCELADA';
+    const q = (document.getElementById('adm-buscar-criterio')?.value || '').trim().toLowerCase();
+    const estadoFiltro = (document.getElementById('adm-buscar-estado')?.value || '').toUpperCase();
+    const encontradas = DB.facturas.filter(f => {
+      const matchQ = [f.rfc, f.pedidoId, f.id, f.razon]
+        .some(valor => String(valor || '').toLowerCase().includes(q));
+      const matchEstado = !estadoFiltro || String(f.estado || '').toUpperCase() === estadoFiltro;
+      return matchQ && matchEstado;
+    });
+    renderResultadoFacturasAdmin(encontradas, document.getElementById('adm-buscar-resultado'));
+    const confirmacion = document.getElementById('adm-factura-creada');
+    if (confirmacion && confirmacion.textContent.includes(id)) {
+      confirmacion.innerHTML = `<h3>Factura ${escaparHTML(id)} cancelada</h3>${renderTarjetaFactura(factura, true)}`;
+    }
+    refrescarTodo();
+    toast(`Factura ${id} cancelada y conservada en el historial.`);
+  } catch (error) {
+    if (boton) boton.disabled = false;
+    toast(error.message);
+  }
+}
+
+async function consultarFacturaAdmin() {
+  const q = (document.getElementById('adm-buscar-criterio').value || '').trim();
+  const estado = document.getElementById('adm-buscar-estado').value;
+  const cont = document.getElementById('adm-buscar-resultado');
+  if (!cont) return;
+  if (apiConectada) {
+    try {
+      const parametros = {};
+      if (q) parametros.q = q;
+      if (estado) parametros.estado = estado.toUpperCase();
+      const resultado = await solicitarAPI('facturas', null, 'GET', parametros);
+      DB.facturas = resultado.facturas || [];
+      renderResultadoFacturasAdmin(DB.facturas, cont);
+    } catch (error) {
+      cont.innerHTML = `<span class="pill pill-warn">Error</span> ${escaparHTML(error.message)}`;
+    }
+    return;
+  }
+  const busqueda = q.toLowerCase();
+  const encontradas = DB.facturas.filter(f => {
+    const matchQ = f.rfc.toLowerCase().includes(busqueda) || f.pedidoId.toLowerCase().includes(busqueda) || f.id.toLowerCase().includes(busqueda) || f.razon.toLowerCase().includes(busqueda);
+    const matchEstado = !estado || f.estado.toLowerCase() === estado.toLowerCase();
+    return matchQ && matchEstado;
+  });
+  renderResultadoFacturasAdmin(encontradas, cont);
 }
 
 // ===================== REFRESCAR SELECTS Y TABLAS =====================
+function poblarSelectOpciones(select, opciones, placeholder = '') {
+  if (!select) return;
+  const inicio = placeholder ? `<option value="">${escaparHTML(placeholder)}</option>` : '';
+  select.innerHTML = inicio + opciones.map(op =>
+    `<option value="${escaparHTML(op)}">${escaparHTML(op)}</option>`
+  ).join('');
+}
+
 function refrescarTodo() {
   // Fechas por defecto
   const fechaEntregaCliente = document.getElementById('cli-fecha-entrega');
@@ -943,11 +1529,17 @@ function refrescarTodo() {
     fechaEntregaOC.value = d.toISOString().split('T')[0];
   }
 
+  // Catálogos dinámicos (categorías y formas de pago desde MariaDB)
+  poblarSelectOpciones(document.getElementById('filtro-categoria'), DB.categorias, 'Todas las categorías');
+  poblarSelectOpciones(document.getElementById('filtro-categoria-admin'), DB.categorias, 'Todas las categorías');
+  poblarSelectOpciones(document.getElementById('adm-prod-cat'), DB.categorias);
+  poblarSelectOpciones(document.getElementById('cli-metodo-pago'), DB.metodosPago);
+
   // Selects cliente
   const pedidosPendientes = DB.pedidos.filter(p => !p.facturado);
   const selectorPedidoCliente = document.getElementById('cli-pedido-facturar');
   if (selectorPedidoCliente) selectorPedidoCliente.innerHTML = pedidosPendientes.length
-    ? pedidosPendientes.map(p => `<option value="${p.id}">${p.id} — ${p.cliente} ($${p.total.toLocaleString()})</option>`).join('')
+    ? pedidosPendientes.map(p => `<option value="${escaparHTML(p.id)}">${escaparHTML(p.id)} — ${escaparHTML(p.cliente)} ($${p.total.toLocaleString()})</option>`).join('')
     : `<option value="">(No hay pedidos pendientes)</option>`;
 
   // Selects admin
@@ -965,82 +1557,101 @@ function refrescarTodo() {
   ).join('');
   const selectorPedidoAdmin = document.getElementById('adm-fact-pedido');
   if (selectorPedidoAdmin) selectorPedidoAdmin.innerHTML = DB.pedidos.length
-    ? DB.pedidos.map(p => `<option value="${p.id}">${p.id} — ${p.cliente} (${p.facturado ? 'Facturado' : 'Pendiente'})</option>`).join('')
+    ? DB.pedidos.map(p => `<option value="${escaparHTML(p.id)}">${escaparHTML(p.id)} — ${escaparHTML(p.cliente)} (${p.facturado ? 'Facturado' : 'Pendiente'})</option>`).join('')
     : `<option value="">(Sin pedidos)</option>`;
 
-  // Tablas de almacenes
-  if (document.getElementById('tabla-pedidos')) {
-  document.getElementById('tabla-pedidos').innerHTML = `
-    <thead>
-      <tr>
-        <th>ID</th><th>Fecha</th><th>Cliente</th><th>RFC</th><th>Teléfono</th>
-        <th>Método pago</th><th>Entrega</th><th>Subtotal</th><th>IVA</th><th>Total</th><th>Estado</th>
-      </tr>
-    </thead>
-    <tbody>${DB.pedidos.length ? DB.pedidos.map(p => `
-      <tr>
-        <td><strong>${p.id}</strong></td>
-        <td>${p.fecha}</td>
-        <td>${p.cliente}</td>
-        <td>${p.rfc}</td>
-        <td>${p.telefono || '—'}</td>
-        <td>${p.metodoPago}</td>
-        <td>${p.fechaEntrega}</td>
-        <td>$${p.subtotal.toLocaleString()}</td>
-        <td>$${p.iva.toLocaleString()}</td>
-        <td>$${p.total.toLocaleString()}</td>
-        <td><span class="pill ${p.facturado ? 'pill-ok' : 'pill-warn'}">${p.facturado ? 'Facturado' : 'Pendiente'}</span></td>
-      </tr>`).join('') : `<tr><td colspan="11" style="color:var(--muted);">Sin pedidos registrados.</td></tr>`}
-    </tbody>`;
+  // Tablas de almacenes (cada tabla se renderiza de forma independiente)
+  const tablaPedidos = document.getElementById('tabla-pedidos');
+  if (tablaPedidos) {
+    tablaPedidos.innerHTML = `
+      <thead>
+        <tr>
+          <th>ID</th><th>Fecha</th><th>Cliente</th><th>RFC</th><th>Teléfono</th>
+          <th>Método pago</th><th>Entrega</th><th>Subtotal</th><th>IVA</th><th>Total</th><th>Estado</th>
+        </tr>
+      </thead>
+      <tbody>${DB.pedidos.length ? DB.pedidos.map(p => `
+        <tr>
+          <td><strong>${escaparHTML(p.id)}</strong></td>
+          <td>${escaparHTML(p.fecha)}</td>
+          <td>${escaparHTML(p.cliente)}</td>
+          <td>${escaparHTML(p.rfc)}</td>
+          <td>${escaparHTML(p.telefono || '—')}</td>
+          <td>${escaparHTML(p.metodoPago)}</td>
+          <td>${escaparHTML(p.fechaEntrega)}</td>
+          <td>$${Number(p.subtotal || 0).toLocaleString()}</td>
+          <td>$${Number(p.iva || 0).toLocaleString()}</td>
+          <td>$${Number(p.total || 0).toLocaleString()}</td>
+          <td><span class="pill ${p.facturado ? 'pill-ok' : 'pill-warn'}">${p.facturado ? 'Facturado' : 'Pendiente'}</span></td>
+        </tr>`).join('') : `<tr><td colspan="11" style="color:var(--muted);">Sin pedidos registrados.</td></tr>`}
+      </tbody>`;
+  }
 
-  document.getElementById('tabla-facturas').innerHTML = `
-    <thead>
-      <tr>
-        <th>ID Factura</th><th>Fecha</th><th>Pedido</th><th>RFC</th><th>Razón Social</th>
-        <th>Régimen</th><th>Uso CFDI</th><th>Forma pago</th><th>Subtotal</th><th>IVA</th><th>Total</th><th>Estado</th>
-      </tr>
-    </thead>
-    <tbody>${DB.facturas.length ? DB.facturas.map(f => `
-      <tr>
-        <td><strong>${f.id}</strong></td>
-        <td>${f.fecha}</td>
-        <td>${f.pedidoId}</td>
-        <td>${f.rfc}</td>
-        <td>${f.razon}</td>
-        <td>${f.regimen}</td>
-        <td>${f.uso}</td>
-        <td>${f.formaPago}</td>
-        <td>$${f.subtotal.toLocaleString()}</td>
-        <td>$${f.iva.toLocaleString()}</td>
-        <td>$${f.total.toLocaleString()}</td>
-        <td><span class="pill pill-ok">${f.estado}</span></td>
-      </tr>`).join('') : `<tr><td colspan="12" style="color:var(--muted);">Sin facturas emitidas.</td></tr>`}
-    </tbody>`;
+  const tablaFacturas = document.getElementById('tabla-facturas');
+  if (tablaFacturas) {
+    tablaFacturas.innerHTML = `
+      <thead>
+        <tr>
+          <th>ID Factura</th><th>Fecha</th><th>Pedido</th><th>RFC</th><th>Razón Social</th>
+          <th>Régimen</th><th>Uso CFDI</th><th>Forma pago</th><th>Subtotal</th><th>IVA</th><th>Total</th><th>Estado</th><th>Acciones</th>
+        </tr>
+      </thead>
+      <tbody>${DB.facturas.length ? DB.facturas.map(f => `
+        <tr>
+          <td><strong>${escaparHTML(f.id)}</strong></td>
+          <td>${escaparHTML(f.fecha)}</td>
+          <td>${escaparHTML(f.pedidoId)}</td>
+          <td>${escaparHTML(f.rfc)}</td>
+          <td>${escaparHTML(f.razon)}</td>
+          <td>${escaparHTML(f.regimen)}</td>
+          <td>${escaparHTML(f.uso)}</td>
+          <td>${escaparHTML(f.formaPago)}</td>
+          <td>$${Number(f.subtotal || 0).toLocaleString()}</td>
+          <td>$${Number(f.iva || 0).toLocaleString()}</td>
+          <td>$${Number(f.total || 0).toLocaleString()}</td>
+          <td><span class="pill ${String(f.estado || '').toUpperCase() === 'CANCELADA' ? 'pill-red' : (f.esMuestra ? 'pill-warn' : 'pill-ok')}">${f.esMuestra ? `Muestra${String(f.estado || '').toUpperCase() === 'CANCELADA' ? ' · Cancelada' : ''}` : escaparHTML(f.estado)}</span></td>
+          <td>
+            <button class="btn btn-primary btn-sm" type="button" onclick="descargarFactura('${escaparHTML(f.id)}')">Descargar PDF</button>
+            ${String(f.estado || '').toUpperCase() !== 'CANCELADA' ? `<button class="btn btn-danger btn-sm" type="button" onclick="cancelarFacturaAdmin('${escaparHTML(f.id)}', this)">Cancelar</button>` : ''}
+          </td>
+        </tr>`).join('') : `<tr><td colspan="13" style="color:var(--muted);">Sin facturas emitidas.</td></tr>`}
+      </tbody>`;
+  }
 
-  document.getElementById('tabla-oc').innerHTML = `
-    <thead>
-      <tr>
-        <th>ID OC</th><th>Emisión</th><th>Entrega</th><th>Producto</th><th>Proveedor</th>
-        <th>Cant.</th><th>Costo Unit.</th><th>Moneda</th><th>Condiciones</th><th>Subtotal</th><th>IVA</th><th>Total</th><th>Estado</th>
-      </tr>
-    </thead>
-    <tbody>${DB.ordenesCompra.length ? DB.ordenesCompra.map(o => `
-      <tr>
-        <td><strong>${o.id}</strong></td>
-        <td>${o.fechaEmision}</td>
-        <td>${o.fechaEntrega}</td>
-        <td>${o.producto}</td>
-        <td>${o.proveedor}</td>
-        <td>${o.cantidad}</td>
-        <td>$${o.costoUnitario.toLocaleString()}</td>
-        <td>${o.moneda}</td>
-        <td>${o.condiciones}</td>
-        <td>$${o.subtotal.toLocaleString()}</td>
-        <td>$${o.iva.toLocaleString()}</td>
-        <td>$${o.total.toLocaleString()}</td>
-        <td><span class="pill pill-red">${o.estado}</span></td>
-      </tr>`).join('') : `<tr><td colspan="13" style="color:var(--muted);">Sin órdenes de compra.</td></tr>`}
-    </tbody>`;
+  const tablaOC = document.getElementById('tabla-oc');
+  if (tablaOC) {
+    tablaOC.innerHTML = `
+      <thead>
+        <tr>
+          <th>ID OC</th><th>Emisión</th><th>Entrega</th><th>Producto</th><th>Proveedor</th>
+          <th>Cant.</th><th>Costo Unit.</th><th>Moneda</th><th>Condiciones</th><th>Subtotal</th><th>IVA</th><th>Total</th><th>Estado</th><th>Acciones</th>
+        </tr>
+      </thead>
+      <tbody>${DB.ordenesCompra.length ? DB.ordenesCompra.map(o => {
+        const claseEstado = o.estado === 'RECIBIDA' ? 'pill-ok' : (o.estado === 'CANCELADA' ? 'pill-red' : 'pill-warn');
+        const acciones = apiConectada
+          ? ['CONFIRMADA', 'RECIBIDA', 'CANCELADA'].filter(e => e !== o.estado)
+              .map(e => `<button class="btn btn-outline btn-sm" onclick="cambiarEstadoOC('${escaparHTML(o.id)}','${e}')">${e}</button>`).join(' ')
+          : '—';
+        return `
+        <tr>
+          <td><strong>${escaparHTML(o.id)}</strong></td>
+          <td>${escaparHTML(o.fechaEmision)}</td>
+          <td>${escaparHTML(o.fechaEntrega)}</td>
+          <td>${escaparHTML(o.producto)}</td>
+          <td>${escaparHTML(o.proveedor)}</td>
+          <td>${Number(o.cantidad || 0)}</td>
+          <td>$${Number(o.costoUnitario || 0).toLocaleString()}</td>
+          <td>${escaparHTML(o.moneda)}</td>
+          <td>${escaparHTML(o.condiciones)}</td>
+          <td>$${Number(o.subtotal || 0).toLocaleString()}</td>
+          <td>$${Number(o.iva || 0).toLocaleString()}</td>
+          <td>$${Number(o.total || 0).toLocaleString()}</td>
+          <td><span class="pill ${claseEstado}">${escaparHTML(o.estado)}</span></td>
+          <td>${acciones}</td>
+        </tr>`;
+      }).join('') : `<tr><td colspan="14" style="color:var(--muted);">Sin órdenes de compra.</td></tr>`}
+      </tbody>`;
   }
 
   renderCatalogo('cli');
@@ -1054,6 +1665,7 @@ function refrescarTodo() {
 async function iniciarAplicacion() {
   aplicarTema(localStorage.getItem('capri-theme') || 'dark');
   actualizarPanelCuenta();
+  configurarHero();
   document.getElementById('adm-prod-images')?.addEventListener('change', event => {
     const files = Array.from(event.target.files || []);
     const preview = document.getElementById('adm-prod-images-preview');
@@ -1072,23 +1684,36 @@ async function iniciarAplicacion() {
     return;
   }
   if (document.getElementById('vista-admin')) {
-    if (apiConectada && adminAutenticado) {
-      try {
-        const datosPedidos = await solicitarAPI('pedidos');
-        DB.pedidos = datosPedidos.pedidos;
-      } catch (error) { toast('No se pudieron cargar los pedidos: ' + error.message); }
-    }
+    await cargarColeccionesAPI();
     refrescarTodo();
   } else if (document.getElementById('vista-cliente')) {
+    await cargarColeccionesAPI();
     refrescarTodo();
   } else if (document.getElementById('catalogo-grid-cli')) {
+    poblarSelectOpciones(document.getElementById('filtro-categoria'), DB.categorias, 'Todas las categorías');
     renderCatalogo('cli');
     actualizarCarritoUI();
   } else {
     actualizarCarritoUI();
+  }
+  if (!apiConectada) {
+    const facturaMuestra = DB.facturas.find(f => f.esMuestra);
+    if (facturaMuestra) {
+      const busquedaCliente = document.getElementById('cli-buscar-factura');
+      if (busquedaCliente) {
+        busquedaCliente.value = facturaMuestra.id;
+        renderResultadoFacturasCliente([facturaMuestra], document.getElementById('cli-resultado-facturas'));
+      }
+      const busquedaAdmin = document.getElementById('adm-buscar-criterio');
+      if (busquedaAdmin) {
+        busquedaAdmin.value = facturaMuestra.id;
+        renderResultadoFacturasAdmin([facturaMuestra], document.getElementById('adm-buscar-resultado'));
+      }
+    }
   }
   if (new URLSearchParams(window.location.search).get('login') === '1' && document.getElementById('pantalla-login')) mostrarLogin();
   if (new URLSearchParams(window.location.search).get('cuenta') === '1' && usuarioActivo) toggleAccountPanel(true);
 }
 
 iniciarAplicacion();
+

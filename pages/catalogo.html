@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="es">
 <head>
 <meta charset="UTF-8">
@@ -20,7 +20,7 @@
   </nav>
   <div class="header-right">
     <button id="theme-toggle" class="theme-toggle" type="button" onclick="toggleTheme()" aria-label="Activar modo claro" title="Cambiar modo de color">☾</button>
-    <a class="cart-btn" href="carrito.html">🛒 Carrito <span id="cart-count" class="cart-count">0</span></a>
+    <button class="cart-btn" type="button" onclick="abrirCarrito()">🛒 Carrito <span id="cart-count" class="cart-count">0</span></button>
     <button id="btn-acceso-admin" class="btn-header" type="button" onclick="navegarInicioSesion()">Inicio de sesión</button>
     <button id="btn-cuenta" class="account-trigger hidden" type="button" onclick="navegarInicioSesion()"><span id="account-trigger-avatar" class="account-avatar account-avatar-small">C</span><span id="account-trigger-name">Mi cuenta</span><span aria-hidden="true">⌄</span></button>
   </div>
@@ -75,6 +75,9 @@
 </main>
 
 <footer class="site-footer"><p>© Capri. <a href="contacto.html">Contacto</a> · <a href="nosotros.html">Sobre nosotros</a></p></footer>
+<button id="cart-fab" class="cart-fab" type="button" onclick="abrirCarrito()" aria-label="Abrir carrito" title="Abrir carrito"><span aria-hidden="true">🛒</span><b id="cart-fab-count">0</b></button>
 <script src="../js/app.js"></script>
 </body>
 </html>
+
+
