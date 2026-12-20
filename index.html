@@ -32,21 +32,14 @@
 <section id="account-panel" class="account-panel hidden" aria-label="Cuenta Capri">
   <div class="account-profile"><img id="account-photo" class="account-avatar" alt="Foto de perfil"><div><strong id="account-name">Cuenta Capri</strong><span id="account-role">Cliente</span></div><button type="button" class="account-close" aria-label="Cerrar menú de cuenta" onclick="toggleAccountPanel(false)">&times;</button></div>
   <div class="account-links">
-    <span class="account-group-title">CLIENTE</span>
-    <button type="button" onclick="seleccionarHerramienta('cli-inicio')"><span>⌂</span> Inicio</button>
-    <button type="button" onclick="seleccionarHerramienta('cli-catalogo')"><span>▦</span> Catálogo</button>
-    <button type="button" onclick="abrirCarrito();toggleAccountPanel(false)"><span>🛒</span> Carrito y pedidos</button>
-    <button type="button" class="customer-account-link" onclick="seleccionarHerramienta('cli-pedidos')"><span>▤</span> Mis pedidos</button>
-    <button type="button" class="customer-account-link" onclick="seleccionarHerramienta('cli-perfil')"><span>♙</span> Mi perfil</button>
-    <button type="button" onclick="seleccionarHerramienta('cli-elaborar')"><span>▤</span> Elaborar factura</button>
-    <button type="button" onclick="seleccionarHerramienta('cli-consultar')"><span>⌕</span> Consultar factura</button>
-    <span class="account-group-title">ADMINISTRACIÓN</span>
-    <button type="button" onclick="seleccionarHerramienta('adm-catalogo')"><span>📦</span> Catálogo e inventario</button>
-    <button type="button" onclick="seleccionarHerramienta('adm-alta')"><span>➕</span> Dar de alta producto</button>
-    <button type="button" onclick="seleccionarHerramienta('adm-oc')"><span>🧾</span> Órdenes de compra</button>
-    <button type="button" onclick="seleccionarHerramienta('adm-factura')"><span>📄</span> Elaborar factura</button>
-    <button type="button" onclick="seleccionarHerramienta('adm-consulta')"><span>🔎</span> Consulta de factura</button>
-    <button type="button" onclick="seleccionarHerramienta('adm-almacenes')"><span>🗄️</span> Almacenes</button>
+    <button type="button" onclick="navegarInicio()"><span>⌂</span> Inicio</button>
+    <button type="button" class="admin-account-link hidden" onclick="irDashboard()"><span>▣</span> Dashboard</button>
+    <button type="button" class="admin-account-link hidden" onclick="seleccionarHerramienta('adm-catalogo')"><span>📦</span> Catálogo e inventario</button>
+    <button type="button" class="admin-account-link hidden" onclick="seleccionarHerramienta('adm-alta')"><span>➕</span> Dar de alta</button>
+    <button type="button" class="admin-account-link hidden" onclick="seleccionarHerramienta('adm-modificar')"><span>✎</span> Modificar página</button>
+    <button type="button" class="admin-account-link hidden" onclick="seleccionarHerramienta('adm-factura')"><span>📄</span> Elaborar factura</button>
+    <button type="button" class="admin-account-link hidden" onclick="seleccionarHerramienta('adm-consulta')"><span>🔎</span> Consulta factura</button>
+    <button type="button" class="admin-account-link hidden" onclick="seleccionarHerramienta('adm-almacenes')"><span>🗄️</span> Almacén</button>
   </div>
   <div class="account-settings hidden"><button type="button" class="account-back" onclick="cerrarConfiguraciones()">‹ Volver al menú</button><h3>Configuraciones</h3><label class="account-photo-upload">Foto de perfil<input type="file" accept="image/jpeg,image/png,image/webp" onchange="actualizarFotoPerfil(event)"><small>JPG, PNG o WebP · máximo 3 MB</small></label><button type="button" onclick="toggleTheme()"><span>☼</span> Cambiar tema claro / oscuro</button></div>
   <div class="account-actions"><button type="button" onclick="abrirConfiguraciones()"><span>⚙</span> Configuraciones</button><button type="button" class="account-logout" onclick="cerrarSesionAdmin()"><span>↪</span> Cerrar sesión</button></div>
@@ -180,6 +173,10 @@
             <div class="brand-logo-card" aria-hidden="true"><img src="assets/logos/kirkland.svg" alt="Kirkland" loading="lazy"></div>
           </div>
         </div>
+      </section>
+      <section class="home-section" aria-labelledby="home-news-title">
+        <div class="home-section-heading"><div><span class="home-kicker">NOTICIAS CAPRI</span><h2 id="home-news-title">Novedades y avisos</h2><p>Actualizaciones que el administrador publica desde el dashboard.</p></div><div class="carousel-controls"><button type="button" aria-label="Ver noticia anterior" onclick="desplazarCarrusel('home-noticias-track',-1)">‹</button><button type="button" aria-label="Ver más noticias" onclick="desplazarCarrusel('home-noticias-track',1)">›</button></div></div>
+        <div id="home-noticias-track" class="review-track" tabindex="0" aria-label="Noticias de Capri"></div>
       </section>
       <section class="home-section" aria-labelledby="home-reviews-title">
         <div class="home-section-heading"><div><span class="home-kicker">EXPERIENCIAS CAPRI</span><h2 id="home-reviews-title">Clientes satisfechos</h2><p>Opiniones de ejemplo para mostrar cómo se verá esta sección.</p></div><div class="carousel-controls"><button type="button" aria-label="Ver opinión anterior" onclick="desplazarCarrusel('home-reviews-track',-1)">‹</button><button type="button" aria-label="Ver más opiniones" onclick="desplazarCarrusel('home-reviews-track',1)">›</button></div></div>

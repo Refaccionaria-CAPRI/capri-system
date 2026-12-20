@@ -3,42 +3,159 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Dashboard | Capri</title>
+<title>Panel de administración</title>
 <link rel="stylesheet" href="css/styles.css">
 </head>
 <body class="dashboard-page"><!-- ================= VISTA ADMIN (BLOQUEADA HASTA LOGIN) ================= -->
 <div id="vista-admin" class="app-container hidden">
   <aside class="sub-nav dashboard-sidebar">
     <div class="dashboard-sidebar-top">
-  <div class="brand dashboard-brand" aria-label="Capri"><span class="brand-badge">C</span><span>Capri<small>Dashboard</small></span></div>
-  <a class="dashboard-visit" href="index.html" target="_blank" rel="noopener noreferrer"><span aria-hidden="true">↗</span> Visitar página</a>
-</div>
-    <div class="sub-nav-title">Procesos del Administrador</div>
-  <details class="admin-nav-group" open>
-    <summary>📦 Inventario</summary>
-    <button id="btn-adm-catalogo" class="active" aria-current="page" onclick="irAdmin('adm-catalogo')">Catálogo e Inventario</button>
-    <button id="btn-adm-alta" onclick="irAdmin('adm-alta')">Dar de Alta Producto</button>
-  </details>
-  <details class="admin-nav-group">
-    <summary>🛒 Pedidos y Facturación</summary>
-    <button id="btn-adm-pedidos" onclick="irAdmin('adm-pedidos')">Gestión de Pedidos</button>
-    <button id="btn-adm-factura" onclick="irAdmin('adm-factura')">Elaborar Factura</button>
-    <button id="btn-adm-consulta" onclick="irAdmin('adm-consulta')">Consulta e Historial de Facturas</button>
-  </details>
-  <details class="admin-nav-group">
-    <summary>🧾 Compras</summary>
-    <button id="btn-adm-oc" onclick="irAdmin('adm-oc')">Elaborar Orden de Compra</button>
-    <button id="btn-adm-historico-oc" onclick="irAdmin('adm-historico-oc')">Histórico de Órdenes</button>
-  </details>
-    <div class="dashboard-sidebar-profile">
-      <img id="account-photo" alt="Foto de perfil">
-      <div class="dashboard-profile-copy"><strong id="account-name">Administrador</strong><small id="account-role">Administrador</small></div>
-      <button type="button" onclick="abrirConfiguraciones()">⚙ Configuraciones</button>
-      <div class="account-settings dashboard-settings hidden"><button type="button" class="account-back" onclick="cerrarConfiguraciones()">‹ Volver</button><label class="account-photo-upload">Foto de perfil<input type="file" accept="image/jpeg,image/png,image/webp" onchange="actualizarFotoPerfil(event)"><small>JPG, PNG o WebP · máximo 3 MB</small></label><button type="button" onclick="toggleTheme()"><span>☼</span> Cambiar tema</button></div>
-      <button type="button" onclick="cerrarSesionAdmin()">Cerrar sesión</button>
-    </div>  </aside>
+      <div class="dashboard-session">
+        <div class="dashboard-session-user">
+          <img id="account-photo" class="dashboard-session-avatar" alt="Foto de perfil">
+          <div class="dashboard-profile-copy"><strong id="account-name">Administrador</strong><small id="account-role">Administrador</small></div>
+        </div>
+        <button id="dashboard-menu-toggle" class="dashboard-menu-toggle" type="button" aria-expanded="false" aria-haspopup="true" aria-controls="dashboard-session-menu" onclick="toggleDashboardMenu()" aria-label="Abrir menú de sesión">▾</button>
+      </div>
+      <div id="dashboard-session-menu" class="dashboard-session-menu hidden" aria-label="Menú de sesión">
+        <div class="dashboard-menu-items">
+          <button type="button" onclick="cerrarSesionAdmin()"><span aria-hidden="true">↪</span>Cerrar sesión</button>
+          <a href="index.html" target="_blank" rel="noopener noreferrer"><span aria-hidden="true">↗</span>Abrir página</a>
+          <button type="button" onclick="abrirConfiguraciones()"><span aria-hidden="true">⚙</span>Configuración</button>
+          <button id="dashboard-theme-toggle" type="button" aria-pressed="false" onclick="toggleTheme()"><span class="dashboard-theme-icon" aria-hidden="true">☾</span><span class="dashboard-theme-label">Activar modo claro</span></button>
+        </div>
+        <div class="dashboard-settings-panel hidden">
+          <button type="button" class="dashboard-settings-back" onclick="cerrarConfiguraciones()">‹ Volver al menú</button>
+          <h3>Configuración</h3>
+          <label class="account-photo-upload">Foto de perfil<input type="file" accept="image/jpeg,image/png,image/webp" onchange="actualizarFotoPerfil(event)"><small>JPG, PNG o WebP · máximo 3 MB</small></label>
+        </div>
+      </div>
+    </div>
+    <div class="sub-nav-title">Panel</div>
+    <details class="admin-nav-group" open>
+      <summary>📦 Inventario</summary>
+      <button id="btn-adm-catalogo" class="active" aria-current="page" onclick="irAdmin('adm-catalogo')">Catálogo e Inventario</button>
+      <button id="btn-adm-alta" onclick="irAdmin('adm-alta')">Dar de Alta Producto</button>
+      <button id="btn-adm-almacenes" onclick="irAdmin('adm-almacenes')">Almacén</button>
+    </details>
+    <details class="admin-nav-group">
+      <summary>🛒 Pedidos y Facturación</summary>
+      <button id="btn-adm-pedidos" onclick="irAdmin('adm-pedidos')">Gestión de Pedidos</button>
+      <button id="btn-adm-factura" onclick="irAdmin('adm-factura')">Elaborar Factura</button>
+      <button id="btn-adm-consulta" onclick="irAdmin('adm-consulta')">Consulta e Historial de Facturas</button>
+    </details>
+    <details class="admin-nav-group">
+      <summary>🧾 Compras</summary>
+      <button id="btn-adm-oc" onclick="irAdmin('adm-oc')">Elaborar Orden de Compra</button>
+      <button id="btn-adm-historico-oc" onclick="irAdmin('adm-historico-oc')">Histórico de Órdenes</button>
+    </details>
+    <details class="admin-nav-group">
+      <summary>🌐 Página</summary>
+      <button id="btn-adm-modificar" onclick="irAdmin('adm-modificar')">Modificar página</button>
+    </details>
+    <details class="admin-nav-group">
+      <summary>🔗 Vínculos</summary>
+      <button id="btn-adm-amazon" type="button" onclick="irAdmin('adm-amazon')">Amazon</button>
+      <button id="btn-adm-shopify" type="button" onclick="irAdmin('adm-shopify')">Shopify</button>
+      <button id="btn-adm-mercadolibre" type="button" onclick="irAdmin('adm-mercadolibre')">Mercado Libre</button>
+      <button id="btn-adm-tiktok" type="button" onclick="irAdmin('adm-tiktok')">TikTok</button>
+      <button id="btn-adm-facebook" type="button" onclick="irAdmin('adm-facebook')">Facebook Marketplace</button>
+    </details>
+  </aside>
 
   <main>
+    <!-- Modificar página -->
+    <section id="win-adm-modificar" class="win-admin hidden">
+      <div class="section-header">
+        <h2>Modificar página</h2>
+        <span class="process-pill">Mensajes, imágenes y noticias del index</span>
+      </div>
+      <form id="form-contenido-index" class="window-panel" onsubmit="guardarContenidoIndexAdmin(event)" style="display:grid;gap:18px;">
+        <div>
+          <h3>Banners principales</h3>
+          <div id="contenido-hero-admin" class="contenido-bloques"></div>
+        </div>
+        <div>
+          <h3>Mensajes de la portada</h3>
+          <div class="grid-2">
+            <label class="form-group">Etiqueta<input id="mensaje-kicker" type="text" maxlength="60"></label>
+            <label class="form-group">Título<input id="mensaje-bienvenida" type="text" maxlength="100"></label>
+          </div>
+          <label class="form-group">Descripción<textarea id="mensaje-descripcion" rows="3" maxlength="250"></textarea></label>
+        </div>
+        <div>
+          <div class="section-header"><h3>Noticias</h3><button class="btn btn-outline btn-sm" type="button" onclick="agregarNoticiaAdmin()">+ Agregar noticia</button></div>
+          <div id="noticias-admin" class="contenido-bloques"></div>
+        </div>
+        <button class="btn btn-primary" type="submit">Guardar cambios</button>
+      </form>
+    </section>
+
+    <!-- Almacén -->
+    <section id="win-adm-mercadolibre" class="win-admin hidden">
+      <div class="section-header">
+        <h2>Mercado Libre</h2>
+        <span class="process-pill">Gestiona publicaciones dentro del dashboard</span>
+      </div>
+      <div class="window-panel" style="display:grid;gap:16px;">
+        <p style="margin:0;color:var(--muted);">Aquí puedes preparar y editar el contenido de tus publicaciones. Para publicar o sincronizar con tu cuenta real se requiere conexión con la API de Mercado Libre.</p>
+        <div class="grid-2">
+          <label class="form-group">Título<input id="ml-titulo" type="text" maxlength="120" placeholder="Ej. Bomba de agua 1HP Capri"></label>
+          <label class="form-group">Precio<input id="ml-precio" type="number" min="0" step="0.01" placeholder="0.00"></label>
+        </div>
+        <div class="grid-2">
+          <label class="form-group">SKU / Producto<input id="ml-sku" type="text" maxlength="40" placeholder="P001"></label>
+          <label class="form-group">Estado<select id="ml-estado"><option value="borrador">Borrador</option><option value="activa">Activa</option><option value="pausada">Pausada</option></select></label>
+        </div>
+        <label class="form-group">Descripción<textarea id="ml-descripcion" rows="4" maxlength="1000" placeholder="Descripción de la publicación..."></textarea></label>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;">
+          <button class="btn btn-primary" type="button" onclick="guardarPublicacionMercadoLibre()">Guardar publicación</button>
+          <a class="btn btn-outline" href="https://www.mercadolibre.com.mx/publicar" target="_blank" rel="noopener noreferrer">Abrir publicación en Mercado Libre</a>
+        </div>
+      </div>
+      <div class="window-panel" style="margin-top:20px;">
+        <h3>Publicaciones guardadas</h3>
+        <div style="overflow-x:auto;"><table class="data-table" id="tabla-mercadolibre"></table></div>
+      </div>
+    </section>
+
+    <section id="win-adm-publicaciones" class="win-admin hidden">
+      <div class="section-header">
+        <h2 id="marketplace-titulo">Publicaciones</h2>
+        <span class="process-pill">Borradores guardados en Capri</span>
+      </div>
+      <div class="window-panel" style="display:grid;gap:16px;">
+        <p style="margin:0;color:var(--muted);">Prepara y guarda aquí el contenido de tus publicaciones. Guardar un borrador no lo publica ni sincroniza con la plataforma; para eso se requiere una integración con su API.</p>
+        <div class="grid-2">
+          <label class="form-group">Título<input id="marketplace-titulo-input" type="text" maxlength="120" placeholder="Ej. Bomba de agua 1HP Capri"></label>
+          <label class="form-group">Precio<input id="marketplace-precio" type="number" min="0" step="0.01" placeholder="0.00"></label>
+        </div>
+        <div class="grid-2">
+          <label class="form-group">SKU / Producto<input id="marketplace-sku" type="text" maxlength="40" placeholder="P001"></label>
+          <label class="form-group">Estado<select id="marketplace-estado"><option value="borrador">Borrador</option><option value="activa">Activa</option><option value="pausada">Pausada</option></select></label>
+        </div>
+        <label class="form-group">Descripción<textarea id="marketplace-descripcion" rows="4" maxlength="1000" placeholder="Descripción de la publicación..."></textarea></label>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;">
+          <button class="btn btn-primary" type="button" onclick="guardarPublicacionCanal()">Guardar publicación</button>
+          <a id="marketplace-enlace" class="btn btn-outline" href="#" target="_blank" rel="noopener noreferrer">Abrir plataforma</a>
+        </div>
+      </div>
+      <div class="window-panel" style="margin-top:20px;">
+        <h3>Publicaciones guardadas</h3>
+        <div style="overflow-x:auto;"><table class="data-table" id="tabla-publicaciones-marketplace"></table></div>
+      </div>
+    </section>
+
+    <section id="win-adm-almacenes" class="win-admin hidden">
+      <div class="section-header">
+        <h2>Almacén</h2>
+        <span class="process-pill">Pedidos · Facturas · Órdenes de compra</span>
+      </div>
+      <div class="window-panel" style="margin-bottom:20px;"><h3>Almacén de pedidos</h3><div style="overflow-x:auto;"><table id="tabla-pedidos-almacen" class="data-table"></table></div></div>
+      <div class="window-panel" style="margin-bottom:20px;"><h3>Almacén de facturas</h3><div style="overflow-x:auto;"><table id="tabla-facturas-almacen" class="data-table"></table></div></div>
+      <div class="window-panel"><h3>Almacén de órdenes de compra</h3><div style="overflow-x:auto;"><table id="tabla-oc-almacen" class="data-table"></table></div></div>
+    </section>
+
     <!-- Catálogo admin -->
     <section id="win-adm-catalogo" class="win-admin">
       <div class="section-header">

@@ -562,6 +562,41 @@ try {
     }
 
     // ---------- CATÁLOGOS ----------
+    if ($method === 'GET' && $route === 'contenido-index') {
+        $stmt = $pdo->query('SELECT CLAVE, VALOR FROM CONTENIDO_INDEX');
+        $contenido = [];
+        foreach ($stmt->fetchAll() as $fila) {
+            $decodificado = json_decode((string)$fila['VALOR'], true);
+            $contenido[(string)$fila['CLAVE']] = $decodificado;
+        }
+        responder(200, ['contenido' => (object)$contenido]);
+    }
+
+    if (($method === 'PUT' || $method === 'PATCH') && $route === 'contenido-index') {
+        usuarioAdminRequerido($pdo);
+        $input = obtenerJson();
+        $clavesPermitidas = ['hero', 'mensajes', 'noticias', 'mercadolibre', 'amazon', 'shopify', 'tiktok', 'facebook'];
+        $contenido = [];
+        foreach ($input as $clave => $valor) {
+            if (!in_array($clave, $clavesPermitidas, true)) responder(422, ['error' => "Sección de contenido no válida: $clave"]);
+            if (!is_array($valor) && !is_object($valor)) responder(422, ['error' => "El contenido de $clave no es válido."]);
+            $json = json_encode($valor, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            if ($json === false) responder(422, ['error' => "No se pudo codificar el contenido de $clave."]);
+            $contenido[$clave] = $json;
+        }
+        if (!$contenido) responder(422, ['error' => 'No se recibió contenido para guardar.']);
+        $guardar = $pdo->prepare('INSERT INTO CONTENIDO_INDEX (CLAVE, VALOR) VALUES (?, ?) ON DUPLICATE KEY UPDATE VALOR = VALUES(VALOR)');
+        $pdo->beginTransaction();
+        try {
+            foreach ($contenido as $clave => $json) $guardar->execute([$clave, $json]);
+            $pdo->commit();
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            throw $e;
+        }
+        responder(200, ['ok' => true]);
+    }
+
     if ($method === 'GET' && $route === 'catalogos') {
         $categories = $pdo->query("SELECT NOMBRE_CATEGORIA FROM CATEGORIA ORDER BY NOMBRE_CATEGORIA")->fetchAll(PDO::FETCH_COLUMN);
         $paymentMethods = $pdo->query("SELECT METODO FROM METODOS_PAGO ORDER BY METODO")->fetchAll(PDO::FETCH_COLUMN);

@@ -84,10 +84,7 @@ const ETIQUETAS_ACCION_PEDIDO = {
 const FOTO_PERFIL_DEFAULT = 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"%3E%3Crect width="96" height="96" rx="48" fill="%233f3f46"/%3E%3Ccircle cx="48" cy="35" r="17" fill="%23a1a1aa"/%3E%3Cpath d="M16 88c2-20 14-30 32-30s30 10 32 30" fill="%23a1a1aa"/%3E%3C/svg%3E';
 const API_URL = window.location.pathname.split('/').includes('pages') ? '../api/index.php' : 'api/index.php';
 const indiceImagenProducto = {};
-// Completar con el número internacional, solo dígitos, cuando esté disponible.
-const WHATSAPP_NUMBER = '';
-// Define el correo de Capri para habilitar el envío desde la página de contacto.
-const CONTACT_EMAIL = '';
+const WHATSAPP_NUMBER = '525635909090';
 
 function escaparHTML(valor) {
   return String(valor ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -100,6 +97,337 @@ function urlImagenProducto(ruta) {
 function cambiarImagenProducto(id, indice) {
   indiceImagenProducto[id] = indice;
   renderCatalogo('cli');
+}
+
+const CONTENIDO_INDEX_DEFAULT = {
+  hero: {
+    slides: [
+      { eyebrow: 'CAPRI · SOBRE NOSOTROS', titulo: 'Refacciones que acompañan cada camino.', mensaje: 'Conoce la historia, el equipo y el compromiso detrás de cada pieza que entregamos.', imagen: 'assets/hero-nosotros.svg', cta: 'Conoce Capri', enlace: 'pages/nosotros.html' },
+      { eyebrow: 'CAPRI · CATÁLOGO', titulo: 'Encuentra la pieza correcta para tu vehículo.', mensaje: 'Explora refacciones, compara opciones y elige con confianza para cada proyecto.', imagen: 'assets/hero-catalogo.svg', cta: 'Explorar catálogo', enlace: 'pages/catalogo.html' },
+      { eyebrow: 'CAPRI · CONTACTO', titulo: 'Hablemos de lo que necesitas.', mensaje: '¿No encuentras una refacción? Escríbenos y te ayudamos a identificarla.', imagen: 'assets/hero-contacto.svg', cta: 'Contáctanos', enlace: 'pages/contacto.html' }
+    ]
+  },
+  mensajes: {
+    kicker: 'SELECCIÓN CAPRI',
+    bienvenida: 'Piezas más vendidas',
+    descripcion: 'Encuentra rápido algunas de las piezas favoritas de nuestros clientes.'
+  },
+  noticias: [
+    { titulo: 'Nuevo catálogo disponible', mensaje: 'Ya puedes consultar refacciones, marcas y existencias desde nuestro catálogo en línea.', fecha: '2026-01-15' },
+    { titulo: 'Atención personalizada', mensaje: 'Nuestro equipo te ayuda a identificar la pieza correcta para tu vehículo.', fecha: '2026-02-02' }
+  ]
+};
+let contenidoIndex = structuredClone(CONTENIDO_INDEX_DEFAULT);
+let publicacionesMercadoLibre = [];
+const PLATAFORMAS_PUBLICACION = {
+  amazon: { nombre: 'Amazon', url: 'https://sellercentral.amazon.com.mx' },
+  shopify: { nombre: 'Shopify', url: 'https://admin.shopify.com' },
+  tiktok: { nombre: 'TikTok', url: 'https://www.tiktok.com/business' },
+  facebook: { nombre: 'Facebook Marketplace', url: 'https://www.facebook.com/marketplace' }
+};
+let publicacionesCanales = { amazon: [], shopify: [], tiktok: [], facebook: [] };
+let canalPublicacionActual = '';
+
+function urlContenidoIndex(ruta) {
+  const valor = String(ruta || '').trim();
+  if (!valor || /^(data:|https?:\/\/|\/)/i.test(valor)) return valor;
+  return `${window.location.pathname.split('/').includes('pages') ? '../' : ''}${valor}`;
+}
+
+async function cargarContenidoIndex() {
+  try {
+    const respuesta = await solicitarAPI('contenido-index');
+    contenidoIndex = {
+      hero: respuesta.contenido?.hero || contenidoIndex.hero,
+      mensajes: respuesta.contenido?.mensajes || contenidoIndex.mensajes,
+      noticias: respuesta.contenido?.noticias || contenidoIndex.noticias
+    };
+    publicacionesMercadoLibre = Array.isArray(respuesta.contenido?.mercadolibre) ? respuesta.contenido.mercadolibre : publicacionesMercadoLibre;
+    Object.keys(PLATAFORMAS_PUBLICACION).forEach(canal => {
+      if (Array.isArray(respuesta.contenido?.[canal])) publicacionesCanales[canal] = respuesta.contenido[canal];
+    });
+  } catch (error) {
+    console.info('Capri usa el contenido predeterminado del index:', error.message);
+  }
+  aplicarContenidoIndex();
+}
+
+function aplicarContenidoIndex() {
+  document.querySelectorAll('#hero-track .hero-slide').forEach((slide, i) => {
+    const datos = contenidoIndex.hero?.slides?.[i];
+    if (!datos) return;
+    const eyebrow = slide.querySelector('.hero-eyebrow');
+    const titulo = slide.querySelector('h1, h2');
+    const mensaje = slide.querySelector('.hero-slide-content p');
+    const imagen = slide.querySelector('.hero-background');
+    const cta = slide.querySelector('.hero-cta');
+    if (eyebrow) eyebrow.textContent = datos.eyebrow || '';
+    if (titulo) titulo.textContent = datos.titulo || '';
+    if (mensaje) mensaje.textContent = datos.mensaje || '';
+    if (imagen && datos.imagen) imagen.src = urlContenidoIndex(datos.imagen);
+    if (cta) {
+      if (datos.cta) cta.childNodes[0].nodeValue = datos.cta;
+      if (datos.enlace) cta.href = datos.enlace;
+    }
+  });
+  const kicker = document.querySelector('#home-best-title')?.closest('.home-section-heading')?.querySelector('.home-kicker');
+  const bienvenida = document.getElementById('home-best-title');
+  const descripcion = bienvenida?.parentElement?.querySelector('p');
+  if (kicker) kicker.textContent = contenidoIndex.mensajes?.kicker || '';
+  if (bienvenida) bienvenida.textContent = contenidoIndex.mensajes?.bienvenida || '';
+  if (descripcion) descripcion.textContent = contenidoIndex.mensajes?.descripcion || '';
+  const noticias = document.getElementById('home-noticias-track');
+  if (noticias) {
+    noticias.innerHTML = (contenidoIndex.noticias || []).map(noticia => `
+      <article class="review-card">
+        <div class="review-person"><div class="review-avatar" aria-hidden="true">${escaparHTML((noticia.titulo || 'N').slice(0, 2).toUpperCase())}</div><div><strong>${escaparHTML(noticia.titulo)}</strong><span>${escaparHTML(noticia.fecha || 'Capri')}</span></div></div>
+        <p>${escaparHTML(noticia.mensaje)}</p><span class="review-source">Noticias Capri</span>
+      </article>`).join('');
+  }
+}
+
+function cargarContenidoIndexAdmin() {
+  const formulario = document.getElementById('form-contenido-index');
+  if (!formulario) return;
+  const heroAdmin = document.getElementById('contenido-hero-admin');
+  if (heroAdmin) {
+    heroAdmin.innerHTML = (contenidoIndex.hero?.slides || []).map((slide, i) => `
+      <div class="contenido-banner">
+        <h4>Banner ${i + 1}</h4>
+        <label class="form-group">Etiqueta<input id="hero-${i}-eyebrow" type="text" maxlength="60" value="${escaparHTML(slide.eyebrow || '')}"></label>
+        <label class="form-group">Título<input id="hero-${i}-titulo" type="text" maxlength="120" value="${escaparHTML(slide.titulo || '')}"></label>
+        <label class="form-group">Mensaje<textarea id="hero-${i}-mensaje" rows="2" maxlength="250">${escaparHTML(slide.mensaje || '')}</textarea></label>
+        <label class="form-group">Imagen (ruta o URL)<input id="hero-${i}-imagen" type="text" maxlength="255" value="${escaparHTML(slide.imagen || '')}"></label>
+        <div class="grid-2">
+          <label class="form-group">Texto del botón<input id="hero-${i}-cta" type="text" maxlength="60" value="${escaparHTML(slide.cta || '')}"></label>
+          <label class="form-group">Enlace<input id="hero-${i}-enlace" type="text" maxlength="255" value="${escaparHTML(slide.enlace || '')}"></label>
+        </div>
+      </div>`).join('');
+  }
+  ['kicker', 'bienvenida', 'descripcion'].forEach(campo => {
+    const input = document.getElementById(`mensaje-${campo}`);
+    if (input) input.value = contenidoIndex.mensajes?.[campo] || '';
+  });
+  const noticias = document.getElementById('noticias-admin');
+  if (noticias) {
+    noticias.innerHTML = (contenidoIndex.noticias || []).map((noticia, i) => `
+      <div class="contenido-noticia">
+        <label>Título<input type="text" data-noticia-titulo="${i}" value="${escaparHTML(noticia.titulo || '')}" maxlength="100"></label>
+        <label>Mensaje<textarea data-noticia-mensaje="${i}" rows="3" maxlength="300">${escaparHTML(noticia.mensaje || '')}</textarea></label>
+        <label>Fecha<input type="date" data-noticia-fecha="${i}" value="${escaparHTML(noticia.fecha || '')}"></label>
+        <button type="button" class="btn btn-outline btn-sm" onclick="this.closest('.contenido-noticia').remove()">Quitar</button>
+      </div>`).join('');
+  }
+}
+
+function agregarNoticiaAdmin() {
+  const noticias = document.getElementById('noticias-admin');
+  if (!noticias) return;
+  const i = noticias.querySelectorAll('.contenido-noticia').length;
+  noticias.insertAdjacentHTML('beforeend', `
+    <div class="contenido-noticia">
+      <label>Título<input type="text" data-noticia-titulo="${i}" maxlength="100" required></label>
+      <label>Mensaje<textarea data-noticia-mensaje="${i}" rows="3" maxlength="300" required></textarea></label>
+      <label>Fecha<input type="date" data-noticia-fecha="${i}" value="${fechaHoy()}"></label>
+      <button type="button" class="btn btn-outline btn-sm" onclick="this.closest('.contenido-noticia').remove()">Quitar</button>
+    </div>`);
+}
+
+async function guardarContenidoIndexAdmin(event) {
+  event.preventDefault();
+  const slides = contenidoIndex.hero?.slides?.map((_, i) => {
+    const valor = campo => document.getElementById(`hero-${i}-${campo}`)?.value || '';
+    return { eyebrow: valor('eyebrow'), titulo: valor('titulo'), mensaje: valor('mensaje'), imagen: valor('imagen'), cta: valor('cta'), enlace: valor('enlace') };
+  }) || [];
+  const mensajes = {};
+  ['kicker', 'bienvenida', 'descripcion'].forEach(campo => {
+    mensajes[campo] = document.getElementById(`mensaje-${campo}`)?.value || '';
+  });
+  const noticias = Array.from(document.querySelectorAll('#noticias-admin .contenido-noticia')).map((bloque, i) => ({
+    titulo: bloque.querySelector(`[data-noticia-titulo]`)?.value || '',
+    mensaje: bloque.querySelector(`[data-noticia-mensaje]`)?.value || '',
+    fecha: bloque.querySelector(`[data-noticia-fecha]`)?.value || fechaHoy()
+  }));
+  try {
+    await solicitarAPI('contenido-index', { hero: { slides }, mensajes, noticias, mercadolibre: publicacionesMercadoLibre }, 'PUT');
+    contenidoIndex = { hero: { slides }, mensajes, noticias };
+    aplicarContenidoIndex();
+    toast('Contenido del index guardado correctamente.');
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
+function renderTablaMercadoLibre() {
+  const tabla = document.getElementById('tabla-mercadolibre');
+  if (!tabla) return;
+  const filas = publicacionesMercadoLibre.length ? publicacionesMercadoLibre.map((p, i) => `
+    <tr>
+      <td>${escaparHTML(p.sku || '—')}</td>
+      <td>${escaparHTML(p.titulo || '')}</td>
+      <td>$${Number(p.precio || 0).toLocaleString('es-MX')}</td>
+      <td><span class="pill ${p.estado === 'activa' ? 'pill-ok' : p.estado === 'pausada' ? 'pill-warn' : ''}">${escaparHTML(p.estado || 'borrador')}</span></td>
+      <td>
+        <button class="btn btn-outline btn-sm" type="button" onclick="editarPublicacionMercadoLibre(${i})">Editar</button>
+        <button class="btn btn-outline btn-sm" type="button" onclick="eliminarPublicacionMercadoLibre(${i})">Eliminar</button>
+      </td>
+    </tr>`).join('') : '<tr><td colspan="5">No hay publicaciones guardadas.</td></tr>';
+  tabla.innerHTML = `<thead><tr><th>SKU</th><th>Título</th><th>Precio</th><th>Estado</th><th>Acciones</th></tr></thead><tbody>${filas}</tbody>`;
+}
+
+function editarPublicacionMercadoLibre(index) {
+  const item = publicacionesMercadoLibre[index];
+  if (!item) return;
+  document.getElementById('ml-titulo').value = item.titulo || '';
+  document.getElementById('ml-precio').value = item.precio ?? '';
+  document.getElementById('ml-sku').value = item.sku || '';
+  document.getElementById('ml-estado').value = item.estado || 'borrador';
+  document.getElementById('ml-descripcion').value = item.descripcion || '';
+  document.getElementById('ml-titulo').dataset.editIndex = String(index);
+}
+
+async function eliminarPublicacionMercadoLibre(index) {
+  if (!confirm('¿Eliminar esta publicación guardada?')) return;
+  publicacionesMercadoLibre.splice(index, 1);
+  await guardarPublicacionesMercadoLibre();
+}
+
+async function guardarPublicacionMercadoLibre() {
+  const titulo = document.getElementById('ml-titulo');
+  if (!titulo) return;
+  const payload = {
+    titulo: titulo.value.trim(),
+    precio: Number(document.getElementById('ml-precio').value || 0),
+    sku: document.getElementById('ml-sku').value.trim(),
+    estado: document.getElementById('ml-estado').value,
+    descripcion: document.getElementById('ml-descripcion').value.trim(),
+    actualizado: new Date().toISOString(),
+  };
+  if (!payload.titulo) { toast('El título de la publicación es obligatorio.'); return; }
+  const index = titulo.dataset.editIndex;
+  if (index !== undefined && index !== '') publicacionesMercadoLibre[Number(index)] = payload;
+  else publicacionesMercadoLibre.unshift(payload);
+  delete titulo.dataset.editIndex;
+  ['ml-titulo','ml-precio','ml-sku','ml-descripcion'].forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
+  document.getElementById('ml-estado').value = 'borrador';
+  await guardarPublicacionesMercadoLibre();
+}
+
+async function guardarPublicacionesMercadoLibre() {
+  try {
+    await solicitarAPI('contenido-index', { hero: contenidoIndex.hero, mensajes: contenidoIndex.mensajes, noticias: contenidoIndex.noticias, mercadolibre: publicacionesMercadoLibre }, 'PUT');
+    renderTablaMercadoLibre();
+    toast('Publicaciones de Mercado Libre guardadas.');
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
+function prepararPublicacionesCanal(canal) {
+  const plataforma = PLATAFORMAS_PUBLICACION[canal];
+  if (!plataforma) return;
+  if (canalPublicacionActual !== canal) {
+    limpiarFormularioCanal();
+    canalPublicacionActual = canal;
+  }
+  document.getElementById('marketplace-titulo').textContent = plataforma.nombre;
+  const enlace = document.getElementById('marketplace-enlace');
+  enlace.href = plataforma.url;
+  enlace.textContent = `Abrir ${plataforma.nombre}`;
+  renderTablaPublicacionesCanal();
+}
+
+function limpiarFormularioCanal() {
+  const titulo = document.getElementById('marketplace-titulo-input');
+  if (titulo) {
+    delete titulo.dataset.editIndex;
+    titulo.value = '';
+  }
+  ['marketplace-precio', 'marketplace-sku', 'marketplace-descripcion'].forEach(id => {
+    const campo = document.getElementById(id);
+    if (campo) campo.value = '';
+  });
+  const estado = document.getElementById('marketplace-estado');
+  if (estado) estado.value = 'borrador';
+}
+
+function renderTablaPublicacionesCanal() {
+  const tabla = document.getElementById('tabla-publicaciones-marketplace');
+  if (!tabla || !PLATAFORMAS_PUBLICACION[canalPublicacionActual]) return;
+  const publicaciones = publicacionesCanales[canalPublicacionActual];
+  const filas = publicaciones.length ? publicaciones.map((publicacion, index) => `
+    <tr>
+      <td>${escaparHTML(publicacion.sku || '—')}</td>
+      <td>${escaparHTML(publicacion.titulo || '')}</td>
+      <td>$${Number(publicacion.precio || 0).toLocaleString('es-MX')}</td>
+      <td><span class="pill ${publicacion.estado === 'activa' ? 'pill-ok' : publicacion.estado === 'pausada' ? 'pill-warn' : ''}">${escaparHTML(publicacion.estado || 'borrador')}</span></td>
+      <td>
+        <button class="btn btn-outline btn-sm" type="button" onclick="editarPublicacionCanal(${index})">Editar</button>
+        <button class="btn btn-outline btn-sm" type="button" onclick="eliminarPublicacionCanal(${index})">Eliminar</button>
+      </td>
+    </tr>`).join('') : '<tr><td colspan="5">No hay publicaciones guardadas.</td></tr>';
+  tabla.innerHTML = `<thead><tr><th>SKU</th><th>Título</th><th>Precio</th><th>Estado</th><th>Acciones</th></tr></thead><tbody>${filas}</tbody>`;
+}
+
+function editarPublicacionCanal(index) {
+  const publicacion = publicacionesCanales[canalPublicacionActual]?.[index];
+  if (!publicacion) return;
+  document.getElementById('marketplace-titulo-input').value = publicacion.titulo || '';
+  document.getElementById('marketplace-precio').value = publicacion.precio ?? '';
+  document.getElementById('marketplace-sku').value = publicacion.sku || '';
+  document.getElementById('marketplace-estado').value = publicacion.estado || 'borrador';
+  document.getElementById('marketplace-descripcion').value = publicacion.descripcion || '';
+  document.getElementById('marketplace-titulo-input').dataset.editIndex = String(index);
+}
+
+async function eliminarPublicacionCanal(index) {
+  if (!confirm('¿Eliminar esta publicación guardada?')) return;
+  const publicaciones = [...(publicacionesCanales[canalPublicacionActual] || [])];
+  publicaciones.splice(index, 1);
+  if (await guardarPublicacionesCanal(publicaciones)) {
+    const titulo = document.getElementById('marketplace-titulo-input');
+    const valorIndiceEdicion = titulo?.dataset.editIndex;
+    if (valorIndiceEdicion !== undefined && valorIndiceEdicion !== '') {
+      const indiceEdicion = Number(valorIndiceEdicion);
+      if (indiceEdicion === index) limpiarFormularioCanal();
+      else if (Number.isInteger(indiceEdicion) && indiceEdicion > index) {
+        titulo.dataset.editIndex = String(indiceEdicion - 1);
+      }
+    }
+  }
+}
+
+async function guardarPublicacionCanal() {
+  const titulo = document.getElementById('marketplace-titulo-input');
+  if (!titulo || !PLATAFORMAS_PUBLICACION[canalPublicacionActual]) return;
+  const publicacion = {
+    titulo: titulo.value.trim(),
+    precio: Number(document.getElementById('marketplace-precio').value || 0),
+    sku: document.getElementById('marketplace-sku').value.trim(),
+    estado: document.getElementById('marketplace-estado').value,
+    descripcion: document.getElementById('marketplace-descripcion').value.trim(),
+    actualizado: new Date().toISOString()
+  };
+  if (!publicacion.titulo) { toast('El título de la publicación es obligatorio.'); return; }
+  const publicaciones = [...(publicacionesCanales[canalPublicacionActual] || [])];
+  const indice = titulo.dataset.editIndex;
+  if (indice !== undefined && indice !== '') publicaciones[Number(indice)] = publicacion;
+  else publicaciones.unshift(publicacion);
+  if (await guardarPublicacionesCanal(publicaciones)) limpiarFormularioCanal();
+}
+
+async function guardarPublicacionesCanal(publicaciones) {
+  const canal = canalPublicacionActual;
+  try {
+    await solicitarAPI('contenido-index', { [canal]: publicaciones }, 'PUT');
+    publicacionesCanales[canal] = publicaciones;
+    renderTablaPublicacionesCanal();
+    toast(`Publicaciones de ${PLATAFORMAS_PUBLICACION[canal].nombre} guardadas.`);
+    return true;
+  } catch (error) {
+    toast(error.message);
+    return false;
+  }
 }
 
 function renderInicio() {
@@ -347,6 +675,7 @@ async function cargarDatosMariaDB() {
   DB.productos = inventario.productos || DB.productos;
   DB.facturas = [];
   apiConectada = true;
+  await cargarContenidoIndex();
   const avisoLogin = document.getElementById('login-hint');
   if (avisoLogin) avisoLogin.textContent = 'Acceso con la base de datos MariaDB.';
 }
@@ -404,11 +733,21 @@ function irCliente(winId) {
   if (winId === 'cli-perfil') cargarPerfilCliente();
 }
 
+function irDashboard() {
+  toggleAccountPanel(false);
+  if (!adminAutenticado) { mostrarLogin(); return; }
+  if (document.getElementById('vista-admin')) return;
+  window.location.href = 'dashboard.html';
+}
+
 function seleccionarHerramienta(winId) {
   toggleAccountPanel(false);
   if (winId.startsWith('adm-')) {
     if (!adminAutenticado) { mostrarLogin(); return; }
-    if (!document.getElementById('vista-admin')) { window.location.href = 'dashboard.html'; return; }
+    if (!document.getElementById('vista-admin')) {
+      window.location.href = `dashboard.html?seccion=${encodeURIComponent(winId)}`;
+      return;
+    }
     document.getElementById('vista-cliente').classList.add('hidden');
     document.getElementById('vista-admin').classList.remove('hidden');
     irAdmin(winId);
@@ -465,6 +804,9 @@ function actualizarIndicadoresSesion() {
   });
   document.querySelectorAll('.customer-account-link').forEach(link => {
     link.classList.toggle('hidden', usuarioActivo?.rol !== 'CLIENTE');
+  });
+  document.querySelectorAll('.admin-account-link').forEach(link => {
+    link.classList.toggle('hidden', usuarioActivo?.rol !== 'ADMIN');
   });
 }
 
@@ -706,6 +1048,16 @@ function toggleAccountPanel(forceOpen) {
 }
 
 function abrirConfiguraciones() {
+  if (document.getElementById('dashboard-session-menu')) {
+    document.querySelector('.dashboard-settings-panel')?.classList.remove('hidden');
+    document.querySelector('.dashboard-menu-items')?.classList.add('hidden');
+    const menu = document.getElementById('dashboard-session-menu');
+    const button = document.getElementById('dashboard-menu-toggle');
+    menu?.classList.remove('hidden');
+    button?.setAttribute('aria-expanded', 'true');
+    posicionarMenuDashboard();
+    return;
+  }
   document.querySelector('.account-links')?.classList.add('hidden');
   document.querySelector('.account-settings')?.classList.remove('hidden');
 }
@@ -713,7 +1065,55 @@ function abrirConfiguraciones() {
 function cerrarConfiguraciones() {
   document.querySelector('.account-settings')?.classList.add('hidden');
   document.querySelector('.account-links')?.classList.remove('hidden');
+  const dashboardSettings = document.querySelector('.dashboard-settings-panel');
+  if (dashboardSettings) {
+    dashboardSettings.classList.add('hidden');
+    document.querySelector('.dashboard-menu-items')?.classList.remove('hidden');
+    const menu = document.getElementById('dashboard-session-menu');
+    const button = document.getElementById('dashboard-menu-toggle');
+    menu?.classList.remove('hidden');
+    button?.setAttribute('aria-expanded', 'true');
+    posicionarMenuDashboard();
+  }
 }
+
+function posicionarMenuDashboard() {
+  const menu = document.getElementById('dashboard-session-menu');
+  const button = document.getElementById('dashboard-menu-toggle');
+  if (!menu || !button || menu.classList.contains('hidden')) return;
+  const rect = button.getBoundingClientRect();
+  const ancho = Math.min(280, window.innerWidth - 24);
+  const left = Math.min(Math.max(12, rect.right - ancho), window.innerWidth - ancho - 12);
+  menu.style.width = `${ancho}px`;
+  menu.style.left = `${left}px`;
+  menu.style.top = `${Math.max(12, Math.min(rect.bottom + 8, window.innerHeight - menu.offsetHeight - 12))}px`;
+}
+
+function toggleDashboardMenu(forceOpen) {
+  const menu = document.getElementById('dashboard-session-menu');
+  const button = document.getElementById('dashboard-menu-toggle');
+  if (!menu) return;
+  const settings = menu.querySelector('.dashboard-settings-panel');
+  const open = typeof forceOpen === 'boolean' ? forceOpen : menu.classList.contains('hidden');
+  if (settings && !settings.classList.contains('hidden') && !open) {
+    settings.classList.add('hidden');
+    menu.querySelector('.dashboard-menu-items')?.classList.remove('hidden');
+  }
+  menu.classList.toggle('hidden', !open);
+  button?.setAttribute('aria-expanded', String(open));
+  button?.setAttribute('aria-label', open ? 'Cerrar menú de sesión' : 'Abrir menú de sesión');
+  if (open) posicionarMenuDashboard();
+}
+
+document.addEventListener('click', event => {
+  const menu = document.getElementById('dashboard-session-menu');
+  const button = document.getElementById('dashboard-menu-toggle');
+  if (!menu || menu.classList.contains('hidden')) return;
+  if (menu.contains(event.target) || button?.contains(event.target)) return;
+  toggleDashboardMenu(false);
+});
+window.addEventListener('resize', posicionarMenuDashboard);
+window.addEventListener('scroll', posicionarMenuDashboard, true);
 
 function actualizarFotoPerfil(event) {
   const file = event.target.files?.[0];
@@ -741,6 +1141,12 @@ function aplicarTema(tema) {
     button.setAttribute('aria-label', claro ? 'Activar modo oscuro' : 'Activar modo claro');
     button.setAttribute('aria-pressed', String(claro));
   });
+  const dashboardThemeButton = document.getElementById('dashboard-theme-toggle');
+  if (dashboardThemeButton) {
+    dashboardThemeButton.querySelector('.dashboard-theme-icon').textContent = claro ? '☀' : '☾';
+    dashboardThemeButton.querySelector('.dashboard-theme-label').textContent = claro ? 'Activar modo oscuro' : 'Activar modo claro';
+    dashboardThemeButton.setAttribute('aria-pressed', String(claro));
+  }
 }
 
 function toggleTheme() {
@@ -923,15 +1329,22 @@ function navegarContacto() {
 function enviarFormularioContacto(event) {
   event.preventDefault();
   const estado = document.getElementById('contact-form-status');
-  if (!CONTACT_EMAIL) {
-    if (estado) estado.textContent = 'El mensaje no se envió porque todavía falta configurar el correo de destino de Capri.';
+  if (!/^\d{10,15}$/.test(WHATSAPP_NUMBER)) {
+    if (estado) estado.textContent = 'No se pudo abrir WhatsApp porque el número de contacto no está configurado correctamente.';
     return;
   }
   const form = new FormData(event.currentTarget);
-  const asunto = String(form.get('asunto') || 'Consulta desde Capri');
-  const cuerpo = `Nombre: ${form.get('nombre')}\nCorreo: ${form.get('correo')}\n\n${form.get('mensaje')}`;
-  window.location.href = `mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent(asunto)}&body=${encodeURIComponent(cuerpo)}`;
-  if (estado) estado.textContent = 'Se abrió tu aplicación de correo para enviar el mensaje.';
+  const cuerpo = [
+    'Solicitud de refacción Capri',
+    `Nombre: ${String(form.get('nombre') || '').trim()}`,
+    `Teléfono: ${String(form.get('telefono') || '').trim()}`,
+    `Pieza solicitada: ${String(form.get('pieza') || '').trim()}`,
+    `Número de serie del auto (VIN): ${String(form.get('serie') || '').trim()}`,
+    '',
+    `Mensaje: ${String(form.get('mensaje') || '').trim()}`
+  ].join('\n');
+  if (estado) estado.textContent = 'Abriendo WhatsApp con tu mensaje listo para enviar...';
+  window.location.assign(`https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(cuerpo)}`);
 }
 
 function abrirCarrito() {
@@ -1034,8 +1447,10 @@ async function cerrarSesionAdmin() {
 
 function irAdmin(winId) {
   if (!adminAutenticado) { mostrarLogin(); return; }
+  const canalPublicacion = winId.startsWith('adm-') ? winId.slice(4) : '';
+  const esCanalPublicacion = Boolean(PLATAFORMAS_PUBLICACION[canalPublicacion]);
   document.querySelectorAll('.win-admin').forEach(el => el.classList.add('hidden'));
-  const ventana = document.getElementById('win-' + winId);
+  const ventana = document.getElementById(esCanalPublicacion ? 'win-adm-publicaciones' : 'win-' + winId);
   if (ventana) ventana.classList.remove('hidden');
   const botonActivo = document.getElementById('btn-' + winId);
   const grupoActivo = botonActivo?.closest('.admin-nav-group');
@@ -1049,6 +1464,27 @@ function irAdmin(winId) {
   if (winId === 'adm-oc') actualizarCostoOC();
   if (winId === 'adm-historico-oc') renderTablaOC();
   if (winId === 'adm-pedidos') renderTablaPedidos();
+  if (winId === 'adm-modificar') cargarContenidoIndexAdmin();
+  if (winId === 'adm-almacenes') actualizarAlmacenAdmin();
+  if (winId === 'adm-mercadolibre') renderTablaMercadoLibre();
+  if (esCanalPublicacion) prepararPublicacionesCanal(canalPublicacion);
+}
+
+function actualizarAlmacenAdmin() {
+  const vistas = [
+    { tabla: document.getElementById('tabla-pedidos-almacen'), original: document.getElementById('tabla-pedidos'), render: renderTablaPedidos },
+    { tabla: document.getElementById('tabla-facturas-almacen'), original: document.getElementById('tabla-facturas'), render: renderTablaFacturas },
+    { tabla: document.getElementById('tabla-oc-almacen'), original: document.getElementById('tabla-oc'), render: renderTablaOC },
+  ];
+  vistas.forEach(({ tabla, original, render }) => {
+    if (!tabla || !original) return;
+    const idOriginal = original.id;
+    const idAlmacen = tabla.id;
+    original.id = idAlmacen;
+    render();
+    tabla.innerHTML = original.innerHTML;
+    original.id = idOriginal;
+  });
 }
 
 // ===================== CATÁLOGO =====================
@@ -2390,6 +2826,11 @@ async function iniciarAplicacion() {
     }
   }
   const parametrosURL = new URLSearchParams(window.location.search);
+  const seccionAdmin = parametrosURL.get('seccion');
+  if (adminAutenticado && document.getElementById('vista-admin') && seccionAdmin?.startsWith('adm-')) {
+    history.replaceState({}, '', window.location.pathname);
+    irAdmin(seccionAdmin);
+  }
   if (parametrosURL.get('login') === '1' && document.getElementById('pantalla-login')) mostrarLogin();
   if (parametrosURL.get('cuenta') === '1' && usuarioActivo) toggleAccountPanel(true);
   if (parametrosURL.get('pedidos') === '1' && document.getElementById('vista-cliente')) {

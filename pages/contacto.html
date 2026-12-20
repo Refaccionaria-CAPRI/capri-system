@@ -27,13 +27,17 @@
   <div class="contact-layout">
     <div class="contact-main-column">
       <section class="info-content-section contact-form-section" aria-labelledby="contact-form-title">
-        <div class="info-section-heading"><span class="home-kicker">MENSAJE DIRECTO</span><h2 id="contact-form-title">Envíanos un mensaje</h2><p>Cuéntanos cómo podemos ayudarte y te responderemos.</p></div>
+        <div class="info-section-heading"><span class="home-kicker">MENSAJE DIRECTO</span><h2 id="contact-form-title">Envíanos un mensaje por WhatsApp</h2><p>Comparte tus datos y los de tu vehículo para ayudarte a encontrar la pieza correcta.</p></div>
         <form id="contact-form" class="contact-form" onsubmit="enviarFormularioContacto(event)">
-          <div class="grid-2"><div class="form-group"><label for="contact-name">Nombre</label><input id="contact-name" name="nombre" autocomplete="name" required></div><div class="form-group"><label for="contact-email">Correo electrónico</label><input id="contact-email" name="correo" type="email" autocomplete="email" required></div></div>
-          <div class="form-group"><label for="contact-subject">Asunto</label><input id="contact-subject" name="asunto" required></div>
-          <div class="form-group"><label for="contact-message">Mensaje</label><textarea id="contact-message" name="mensaje" rows="5" required></textarea></div>
-          <button class="btn btn-primary" type="submit">Enviar mensaje</button>
-          <p id="contact-form-status" class="contact-form-status" aria-live="polite">El envío del formulario estará disponible al configurar el correo de contacto de Capri.</p>
+          <div class="grid-2">
+            <div class="form-group"><label for="contact-name">Nombre completo</label><input id="contact-name" name="nombre" autocomplete="name" maxlength="100" required></div>
+            <div class="form-group"><label for="contact-phone">Número de teléfono</label><input id="contact-phone" name="telefono" type="tel" inputmode="tel" autocomplete="tel" maxlength="25" required></div>
+          </div>
+          <div class="form-group"><label for="contact-part">Pieza solicitada</label><input id="contact-part" name="pieza" maxlength="120" required></div>
+          <div class="form-group"><label for="contact-vin">Número de serie del auto (VIN)</label><input id="contact-vin" name="serie" maxlength="40" autocomplete="off" required></div>
+          <div class="form-group"><label for="contact-message">Mensaje</label><textarea id="contact-message" name="mensaje" rows="5" maxlength="1500" required></textarea></div>
+          <button class="btn btn-primary" type="submit">Continuar a WhatsApp</button>
+          <p id="contact-form-status" class="contact-form-status" aria-live="polite">WhatsApp se abrirá con tu mensaje listo; deberás confirmar el envío desde la aplicación.</p>
         </form>
       </section>
       <section id="tiendas-digitales" class="info-content-section digital-stores-section" aria-labelledby="digital-stores-title">
@@ -42,9 +46,9 @@
       </section>
     </div>
     <aside class="contact-side-column">
-      <section class="contact-info-card"><span class="contact-card-icon" aria-hidden="true">⌖</span><span class="home-kicker">UBICACIÓN</span><h2>Encuéntranos</h2><p>La dirección de nuestras tiendas está pendiente de confirmar.</p><small>Cuando nos compartas la ubicación, podremos agregar el mapa y los horarios.</small></section>
+      <section class="contact-info-card"><span class="contact-card-icon" aria-hidden="true">⌖</span><span class="home-kicker">ENVÍOS</span><h2>Enviamos a tu ubicación</h2><p>Realizamos envíos dentro y fuera de la República Mexicana.</p><small>Cotizamos el costo del envío según la ubicación de entrega.</small></section>
       <section class="contact-info-card"><span class="contact-card-icon" aria-hidden="true">◎</span><span class="home-kicker">REDES SOCIALES</span><h2>Sigue a Capri</h2><p>Agrega los enlaces oficiales de tus perfiles para que tus clientes te encuentren.</p><div class="social-placeholders"><span>Facebook <small>Enlace pendiente</small></span><span>Instagram <small>Enlace pendiente</small></span><span>TikTok <small>Enlace pendiente</small></span></div></section>
-      <section class="contact-info-card contact-email-card"><span class="contact-card-icon" aria-hidden="true">✉</span><span class="home-kicker">ATENCIÓN</span><h2>Contacto Capri</h2><p>El correo y el teléfono de atención se agregarán aquí cuando estén confirmados.</p></section>
+      <section class="contact-info-card contact-email-card"><span class="contact-card-icon" aria-hidden="true">✆</span><span class="home-kicker">ATENCIÓN</span><h2>WhatsApp Capri</h2><p>+52 56 3590 9090</p><a class="btn btn-outline" href="https://wa.me/525635909090" target="_blank" rel="noopener noreferrer">Abrir WhatsApp</a></section>
     </aside>
   </div>
 </main>

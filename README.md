@@ -10,7 +10,7 @@ El proyecto usa HTML/CSS/JavaScript, una API PHP y MariaDB. La contraseña de la
 
 ## Preparar MariaDB
 
-1. Abre una consola de MariaDB con una cuenta administradora y ejecuta una vez `db/schema.mariadb.sql`. El script crea la base `capri`, las tablas, relaciones, vistas y datos iniciales para el catálogo. En bases existentes, ejecuta las migraciones necesarias: `002_utf8_datos.sql` para corregir datos semilla con acentos dañados, `003_factura_historial.sql` para permitir refacturar pedidos después de cancelar su factura y `004_seguridad_login.sql` para habilitar el límite de intentos fallidos (todas son idempotentes).
+1. Abre una consola de MariaDB con una cuenta administradora y ejecuta una vez `db/schema.mariadb.sql`. El script crea la base `capri`, las tablas, relaciones, vistas y datos iniciales para el catálogo. En bases existentes, ejecuta las migraciones necesarias: `002_utf8_datos.sql` para corregir datos semilla con acentos dañados, `003_factura_historial.sql` para permitir refacturar pedidos después de cancelar su factura, `004_seguridad_login.sql` para habilitar el límite de intentos fallidos y `005_contenido_index.sql` para habilitar los banners, mensajes y noticias editables (todas son idempotentes).
 2. Crea un usuario de aplicación con acceso a esa base. Por ejemplo, cambia la contraseña por una propia:
 
    ```sql
@@ -67,6 +67,7 @@ Todas las rutas se consultan como `api/index.php?ruta=...` y devuelven JSON. Las
 | `facturas` | POST | autenticado | Registro interno de factura y marcado del pedido como `FACTURADO`. |
 | `facturas` | PATCH | admin | Cancela una factura, conserva el registro en el historial y deja el pedido disponible para facturar de nuevo. |
 | `ordenes-compra` | GET / POST / PUT / PATCH | admin | Consulta, alta y cambio de estado de órdenes. |
+| `contenido-index` | GET / PUT / PATCH | público / admin | Consulta y guarda banners, mensajes, noticias y borradores locales de publicaciones configurados desde el dashboard. |
 
 Notas sobre el alcance actual:
 
@@ -74,6 +75,7 @@ Notas sobre el alcance actual:
 - Un pedido solo puede tener una factura activa. Al cancelar la factura se conserva en el historial, el pedido vuelve a `CONFIRMADO` y puede emitirse una factura nueva.
 - El administrador puede confirmar, entregar o cancelar pedidos desde **Gestión de Pedidos**. La cancelación no está disponible después de la entrega ni mientras exista una factura activa; al cancelar se reponen las partidas del pedido.
 - Las órdenes de compra admiten varias partidas de producto. El administrador puede consultar el histórico por folio, proveedor, producto, estado y fecha, y descargar cada orden como PDF. Al pasar una orden de `CONFIRMADA` a `RECIBIDA`, se incrementa una sola vez el stock de cada partida. `RECIBIDA` y `CANCELADA` son estados terminales.
+- Los borradores de Mercado Libre, Amazon, Shopify, TikTok y Facebook Marketplace se guardan en Capri. No se publican ni sincronizan automáticamente; para ello se requiere una integración con la API de cada plataforma.
 - Un pedido enviado sin sesión solo se acepta si el correo no pertenece a una cuenta registrada; si pertenece a una cuenta, se debe iniciar sesión. Los datos de clientes existentes no se modifican desde pedidos de invitado.
 - Las solicitudes que modifican datos requieren el token CSRF de la sesión. Los intentos fallidos de inicio de sesión se limitan a 5 por usuario/IP y 20 por IP durante 15 minutos; en bases existentes aplica la migración `004_seguridad_login.sql`.
 - Las cookies de sesión son `HttpOnly`, `SameSite=Lax` y se marcan `Secure` al servir el sitio por HTTPS. Configura HTTPS antes de producción; las cabeceras incluyen CSP, protección contra framing y HSTS únicamente bajo HTTPS.
