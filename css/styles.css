@@ -48,6 +48,14 @@
     font-weight: 800;
     font-size: 1.2rem;
   }
+  .brand-logo {
+    display: block;
+    width: 132px;
+    height: 58px;
+    border-radius: 6px;
+    background: #f5f5f5;
+    object-fit: contain;
+  }
   .brand-badge {
     background: linear-gradient(135deg, #dc2626, #991b1b);
     color: white;
@@ -405,6 +413,14 @@
     font-size: 1.15rem;
     font-weight: 900;
     box-shadow: 0 8px 20px rgba(220, 38, 38, 0.25);
+  }
+  .login-brand-logo {
+    display: block;
+    width: 138px;
+    height: 82px;
+    border-radius: 8px;
+    background: #f5f5f5;
+    object-fit: contain;
   }
   .login-brand-copy { display: grid; gap: 2px; }
   .login-brand-copy strong { font-size: .9rem; letter-spacing: .12em; }
@@ -920,6 +936,7 @@ body.light-mode .order-summary-totals { border-color: #e4e4e7; }
   .cart-drawer { padding: 18px 16px; }
   .cart-page-header { gap: 12px; padding: 12px 14px; }
   .cart-page-header .brand { gap: 8px; font-size: 1rem; }
+  .cart-page-header .brand-logo { width: 106px; height: 48px; }
   .cart-header-actions > .btn { padding: 8px 10px; font-size: .75rem; }
   .cart-header-actions { gap: 6px; }
   .cart-header-actions .session-indicator { gap: 5px; padding: 4px; }
@@ -956,6 +973,7 @@ header {
 .brand-badge {
   box-shadow: none;
 }
+.brand-logo { width: 150px; height: 64px; }
 
 .main-nav {
   display: flex;
@@ -1188,6 +1206,11 @@ header {
 
   .brand {
     font-size: 1.05rem;
+  }
+
+  .brand-logo {
+    width: 96px;
+    height: 48px;
   }
 
   .brand-badge {
@@ -1834,6 +1857,7 @@ body.dashboard-page { min-height:100vh; padding:0; }
 .dashboard-sidebar { position:sticky; top:0; display:flex; height:100vh; flex-direction:column; overflow-y:auto; padding:20px 14px; border:0; border-right:1px solid var(--border); border-radius:0; box-shadow:8px 0 28px rgba(0,0,0,.16); }
 .dashboard-sidebar-top { padding:4px 4px 18px; border-bottom:1px solid var(--border); }
 .dashboard-brand { color:var(--text); text-decoration:none; }
+.dashboard-brand-logo { display:block; width:190px; max-width:100%; height:112px; margin:0 auto 14px; border-radius:10px; background:#f5f5f5; object-fit:contain; }
 .dashboard-brand small { display:block; margin-top:3px; color:var(--muted); font-size:.7rem; font-weight:500; }
 .dashboard-session { display:flex; align-items:center; gap:10px; margin-top:4px; }
 .dashboard-session-user { display:flex; min-width:0; flex:1; align-items:center; gap:10px; }
