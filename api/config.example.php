@@ -20,6 +20,8 @@ return [
         'webhook_secret' => '',
         'moneda' => 'mxn',
         'expiracion_minutos' => 30,
+        // Vigencia de la referencia OXXO en días (1 a 7). Solo aplica con moneda mxn.
+        'oxxo_expira_dias' => 3,
         // URL pública del sitio sin diagonal final. Ejemplo: https://capri.mx
         // Si queda vacía se deduce del dominio de la solicitud.
         'url_base' => '',

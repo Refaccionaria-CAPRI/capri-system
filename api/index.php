@@ -209,9 +209,27 @@ function reponerStockPedido(PDO $pdo, int $pedidoId): void
 }
 
 // ---------- PAGOS EN LÍNEA (STRIPE CHECKOUT) ----------
+function metodosPagoStripe(): array
+{
+    return [
+        'Tarjeta de crédito' => 'card',
+        'Tarjeta de débito' => 'card',
+        'Pago en establecimientos autorizados' => 'oxxo',
+    ];
+}
+
 function metodosPagoEnLinea(): array
 {
-    return ['Tarjeta de crédito'];
+    return array_keys(metodosPagoStripe());
+}
+
+function tipoPagoStripe(?string $metodo): ?string
+{
+    $buscado = trim((string)$metodo);
+    foreach (metodosPagoStripe() as $nombre => $tipo) {
+        if (strcasecmp($buscado, $nombre) === 0) return $tipo;
+    }
+    return null;
 }
 
 function stripeConfig(array $config): ?array
@@ -228,6 +246,8 @@ function stripeConfig(array $config): ?array
     if (!preg_match('/^[a-z]{3}$/', $moneda)) $moneda = 'mxn';
     $expiracion = (int)($stripe['expiracion_minutos'] ?? 30);
     if ($expiracion < 30 || $expiracion > 1439) $expiracion = 30;
+    $oxxoDias = (int)($stripe['oxxo_expira_dias'] ?? 3);
+    if ($oxxoDias < 1 || $oxxoDias > 7) $oxxoDias = 3;
     $apiBase = rtrim(trim((string)($stripe['api_base'] ?? '')), '/');
     if ($apiBase === '' || !preg_match('#^https?://#i', $apiBase)) $apiBase = 'https://api.stripe.com';
     $urlBase = trim((string)($stripe['url_base'] ?? ''));
@@ -237,6 +257,7 @@ function stripeConfig(array $config): ?array
         'webhook_secret' => $webhookSecret,
         'moneda' => $moneda,
         'expiracion_minutos' => $expiracion,
+        'oxxo_expira_dias' => $oxxoDias,
         'api_base' => $apiBase,
         'url_base' => $urlBase !== '' ? rtrim($urlBase, '/') : '',
     ];
@@ -497,8 +518,12 @@ function aplicarSesionStripe(PDO $pdo, array $sesion): ?array
                 }
             } elseif ($estadoSesion === 'complete' && $estadoPagoStripe === 'unpaid') {
                 if ($estadoLocalPago === 'PENDIENTE') {
+                    $tiposSesion = array_map('strval', (array)($sesion['payment_method_types'] ?? []));
+                    $detalleProceso = in_array('oxxo', $tiposSesion, true)
+                        ? 'Pago en proceso: voucher OXXO generado; esperando el pago en tienda.'
+                        : 'Pago en proceso en Stripe (método de pago diferido).';
                     $pdo->prepare('UPDATE PAGOS SET DETALLE = ? WHERE ID_PAGO = ?')
-                        ->execute(['Pago en proceso en Stripe (método de pago diferido).', $pagoId]);
+                        ->execute([$detalleProceso, $pagoId]);
                 }
             }
             $pdo->commit();
@@ -528,7 +553,7 @@ function marcarPagoFallidoStripe(PDO $pdo, string $sesionId): void
         $estado = $lockPago->fetchColumn();
         if ($estado !== false && strtoupper((string)$estado) === 'PENDIENTE') {
             $pdo->prepare("UPDATE PAGOS SET ESTADO = 'FALLIDO', DETALLE = ? WHERE ID_PAGO = ?")
-                ->execute(['Stripe reportó un pago fallido.', $pagoId]);
+                ->execute(['Stripe reportó un pago fallido o el voucher expiró sin pagarse.', $pagoId]);
         }
         $pdo->commit();
     } catch (Throwable $e) {
@@ -1051,7 +1076,8 @@ try {
 
     if ($method === 'GET' && $route === 'catalogos') {
         $categories = $pdo->query("SELECT NOMBRE_CATEGORIA FROM CATEGORIA ORDER BY NOMBRE_CATEGORIA")->fetchAll(PDO::FETCH_COLUMN);
-        $paymentMethods = $pdo->query("SELECT METODO FROM METODOS_PAGO ORDER BY METODO")->fetchAll(PDO::FETCH_COLUMN);
+        $paymentMethodsDb = $pdo->query("SELECT METODO FROM METODOS_PAGO WHERE ACTIVO = 1 ORDER BY ID_METODO_PAGO")->fetchAll(PDO::FETCH_COLUMN);
+        $paymentMethods = array_values(array_intersect(metodosPagoEnLinea(), array_map('strval', $paymentMethodsDb)));
         $user = usuarioSesion($pdo);
         $esAdmin = $user !== null && ($user['ROL'] ?? '') === 'ADMIN';
         $payload = [
@@ -1336,12 +1362,39 @@ try {
         if ($methodName === '' || longitudTexto($methodName) > 40) {
             responder(422, ['error' => 'Selecciona un método de pago válido.']);
         }
-        $findMethod = $pdo->prepare('SELECT ID_METODO_PAGO FROM METODOS_PAGO WHERE METODO = ? LIMIT 1');
+        $metodosPermitidos = metodosPagoEnLinea();
+        if (!in_array($methodName, $metodosPermitidos, true)) {
+            responder(422, ['error' => 'Solo puedes pagar con tarjeta de crédito, tarjeta de débito o pago en establecimientos autorizados.']);
+        }
+        $findMethod = $pdo->prepare('SELECT ID_METODO_PAGO FROM METODOS_PAGO WHERE METODO = ? AND ACTIVO = 1 LIMIT 1');
         $findMethod->execute([$methodName]);
         $paymentMethodId = $findMethod->fetchColumn();
         if (!$paymentMethodId) {
-            responder(422, ['error' => 'El método de pago seleccionado no está registrado.']);
+            responder(422, ['error' => 'El método de pago seleccionado no está disponible.']);
         }
+
+        $sesionPago = trim((string)($input['sesionPago'] ?? ''));
+        if (!preg_match('/^cs_[A-Za-z0-9_]{5,240}$/', $sesionPago)) {
+            responder(402, ['error' => 'El pago debe confirmarse antes de generar el pedido.']);
+        }
+        $stripe = stripeConfig($config);
+        if (!$stripe) responder(503, ['error' => 'El pago en línea no está disponible por el momento.']);
+        try {
+            $sesionStripe = stripeSolicitud($stripe, 'GET', '/v1/checkout/sessions/' . rawurlencode($sesionPago));
+        } catch (Throwable $e) {
+            responder(502, ['error' => 'No se pudo verificar el pago con Stripe.']);
+        }
+        $paymentStatus = strtolower(trim((string)($sesionStripe['payment_status'] ?? '')));
+        if (!in_array($paymentStatus, ['paid', 'no_payment_required'], true)) {
+            responder(402, ['error' => 'El pago todavía no fue confirmado. El pedido no fue generado.']);
+        }
+        if (strtolower(trim((string)($sesionStripe['currency'] ?? ''))) !== strtolower($stripe['moneda'])) {
+            responder(402, ['error' => 'La moneda del pago no coincide con la compra.']);
+        }
+        $montoStripe = isset($sesionStripe['amount_total']) ? (int)$sesionStripe['amount_total'] : -1;
+        $duplicate = $pdo->prepare("SELECT ID_PAGO FROM PAGOS WHERE ID_SESION = ? LIMIT 1");
+        $duplicate->execute([$sesionPago]);
+        if ($duplicate->fetchColumn()) responder(409, ['error' => 'Este pago ya fue utilizado para generar un pedido.']);
 
         $pdo->beginTransaction();
         try {
@@ -1402,6 +1455,24 @@ try {
                     'precioUnitario' => $price, 'descuento' => 0.0, 'importe' => $price * $quantity,
                 ];
             }
+            $totalPedido = round($subtotal * 1.16, 2);
+            $montoPedido = (int)round($totalPedido * 100);
+            if ($montoStripe !== $montoPedido) {
+                throw new DomainException('El monto pagado no coincide con el importe actual del pedido.');
+            }
+            descontarStockPedido($pdo, $orderId);
+            $pdo->prepare("UPDATE PEDIDOS SET ESTADO_PEDIDO = 'CONFIRMADO', FECHA_CONFIRMACION = NOW() WHERE ID_PEDIDO = ?")->execute([$orderId]);
+            $intentoPago = $sesionStripe['payment_intent'] ?? '';
+            if (is_array($intentoPago)) $intentoPago = $intentoPago['id'] ?? '';
+            $insertPago = $pdo->prepare("INSERT INTO PAGOS (ID_PEDIDO, PROVEEDOR, ID_SESION, ID_INTENTO_PAGO, ESTADO, MONTO, MONEDA, URL_PAGO, FECHA_PAGO, DETALLE)
+                VALUES (?, 'STRIPE', ?, ?, 'PAGADO', ?, ?, NULL, NOW(), 'Pago confirmado por Stripe antes de generar el pedido')");
+            $insertPago->execute([
+                $orderId,
+                $sesionPago,
+                $intentoPago !== '' ? substr((string)$intentoPago, 0, 255) : null,
+                $totalPedido,
+                strtoupper($stripe['moneda']),
+            ]);
             $pdo->commit();
         } catch (Throwable $e) {
             if ($pdo->inTransaction()) $pdo->rollBack();
@@ -1417,7 +1488,7 @@ try {
             'metodoPago' => $methodName, 'fechaEntrega' => $fechaEntrega ?: date('Y-m-d'),
             'observaciones' => $obs, 'subtotal' => round($subtotal, 2),
             'iva' => round($subtotal * .16, 2), 'total' => round($subtotal * 1.16, 2), 'facturado' => false,
-            'facturaId' => '', 'estado' => 'PENDIENTE', 'pagoEstado' => '', 'pagoProveedor' => '', 'pagoFecha' => '', 'items' => $pedidoItems,
+            'facturaId' => '', 'estado' => 'CONFIRMADO', 'pagoEstado' => 'PAGADO', 'pagoProveedor' => 'STRIPE', 'pagoFecha' => date('Y-m-d H:i'), 'items' => $pedidoItems,
         ]]);
     }
 
@@ -1551,6 +1622,90 @@ try {
         responder(200, $resumen);
     }
 
+    if ($method === 'POST' && $route === 'pagos/stripe/precheckout') {
+        $input = obtenerJson();
+        $stripe = stripeConfig($config);
+        if (!$stripe) responder(503, ['error' => 'El pago en línea no está disponible por el momento.']);
+
+        $name = trim((string)($input['cliente'] ?? ''));
+        $email = strtolower(trim((string)($input['correo'] ?? '')));
+        $phone = trim((string)($input['telefono'] ?? ''));
+        $address = trim((string)($input['direccion'] ?? ''));
+        $methodName = trim((string)($input['metodoPago'] ?? ''));
+        $items = $input['items'] ?? [];
+        if ($name === '' || strlen($name) > 80 || !filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($email) > 100
+            || strlen($phone) > 20 || $address === '' || strlen($address) > 500
+            || !is_array($items) || count($items) === 0 || count($items) > 100) {
+            responder(422, ['error' => 'Revisa los datos del cliente y los productos antes de continuar al pago.']);
+        }
+        $tipoPagoStripe = tipoPagoStripe($methodName);
+        if ($tipoPagoStripe === null) responder(422, ['error' => 'Selecciona un método de pago válido.']);
+        if ($tipoPagoStripe === 'oxxo' && strtolower($stripe['moneda']) !== 'mxn') {
+            responder(409, ['error' => 'El pago en establecimientos autorizados solo está disponible en pesos mexicanos (MXN).']);
+        }
+
+        $subtotal = 0.0;
+        $vistos = [];
+        $nombres = [];
+        foreach ($items as $item) {
+            if (!is_array($item)) responder(422, ['error' => 'Hay un producto no válido en el carrito.']);
+            $productId = trim((string)($item['id'] ?? ''));
+            $quantity = filter_var($item['cant'] ?? null, FILTER_VALIDATE_INT);
+            if ($productId === '' || !$quantity || $quantity < 1 || $quantity > 10000) {
+                responder(422, ['error' => 'Hay una cantidad de producto no válida.']);
+            }
+            if (isset($vistos[$productId])) responder(422, ['error' => 'No se puede repetir el mismo producto en el carrito.']);
+            $vistos[$productId] = true;
+            $stmt = $pdo->prepare('SELECT NOMBRE_PRODUCTO, PRECIO_VENTA, STOCK FROM PRODUCTO WHERE ID_PRODUCTO = ? AND DISPONIBLE = 1 LIMIT 1');
+            $stmt->execute([$productId]);
+            $product = $stmt->fetch();
+            if (!$product) responder(409, ['error' => 'El producto ' . $productId . ' ya no está disponible.']);
+            if ((int)$product['STOCK'] < $quantity) responder(409, ['error' => 'Stock insuficiente para el producto ' . $productId . '.']);
+            $price = (float)$product['PRECIO_VENTA'];
+            $subtotal += $price * $quantity;
+            $nombres[] = (string)$product['NOMBRE_PRODUCTO'] . ' x' . $quantity;
+        }
+        $total = round($subtotal * 1.16, 2);
+        $montoCentavos = (int)round($total * 100);
+        if ($montoCentavos <= 0) responder(422, ['error' => 'El total del carrito no es válido para pago en línea.']);
+
+        try {
+            $urlBase = stripeUrlBase($stripe);
+            $parametrosStripe = [
+                'mode' => 'payment',
+                'payment_method_types[0]' => $tipoPagoStripe,
+                'locale' => 'es',
+                'success_url' => $urlBase . '/pages/carrito.html?pago=exito&sesion={CHECKOUT_SESSION_ID}',
+                'cancel_url' => $urlBase . '/pages/carrito.html?pago=cancelado',
+                'expires_at' => time() + ((int)$stripe['expiracion_minutos']) * 60,
+                'customer_email' => $email,
+                'line_items[0][quantity]' => 1,
+                'line_items[0][price_data][currency]' => strtolower($stripe['moneda']),
+                'line_items[0][price_data][unit_amount]' => $montoCentavos,
+                'line_items[0][price_data][product_data][name]' => 'Compra Capri',
+                'line_items[0][price_data][product_data][description]' => implode(', ', array_slice($nombres, 0, 20)),
+                'metadata[cliente]' => substr($name, 0, 80),
+                'metadata[correo]' => substr($email, 0, 100),
+                'metadata[metodo_pago]' => $methodName,
+                'metadata[pago_previo_pedido]' => '1',
+            ];
+            if ($tipoPagoStripe === 'oxxo') {
+                $parametrosStripe['payment_method_options[oxxo][expires_after_days]'] = (string)$stripe['oxxo_expira_dias'];
+            }
+            $sesionCreada = stripeSolicitud($stripe, 'POST', '/v1/checkout/sessions', $parametrosStripe,
+                'capri-pre-' . hash('sha256', $email . '|' . json_encode($items) . '|' . $montoCentavos));
+            $sesionId = trim((string)($sesionCreada['id'] ?? ''));
+            $urlPago = trim((string)($sesionCreada['url'] ?? ''));
+            if ($sesionId === '' || $urlPago === '' || !preg_match('/^https:\\/\\//i', $urlPago)) {
+                responder(502, ['error' => 'Stripe no devolvió una sesión de pago válida.']);
+            }
+            responder(200, ['sessionId' => $sesionId, 'url' => $urlPago, 'total' => $total]);
+        } catch (Throwable $e) {
+            error_log('[Capri API] No se pudo crear el precheckout Stripe: ' . $e->getMessage());
+            responder(502, ['error' => 'No se pudo iniciar el pago seguro. Inténtalo nuevamente.']);
+        }
+    }
+
     if ($method === 'POST' && $route === 'pagos/stripe/checkout') {
         $input = obtenerJson();
         $pedidoId = idDesdeFolio((string)($input['pedidoId'] ?? ''), 'PED-');
@@ -1579,7 +1734,9 @@ try {
                 responder(403, ['error' => 'El correo no coincide con el registrado en el pedido.']);
             }
         }
-        if (!in_array(trim((string)($pedido['METODO'] ?? '')), metodosPagoEnLinea(), true)) {
+        $metodoPedido = trim((string)($pedido['METODO'] ?? ''));
+        $tipoPagoStripe = tipoPagoStripe($metodoPedido);
+        if ($tipoPagoStripe === null) {
             responder(409, ['error' => 'Este pedido no usa un método de pago en línea.']);
         }
         if (strtoupper((string)($pedido['ESTADO_PEDIDO'] ?? '')) !== 'PENDIENTE') {
@@ -1589,6 +1746,9 @@ try {
         $montoCentavos = (int)round($total * 100);
         if ($montoCentavos <= 0) responder(422, ['error' => 'El total del pedido no es válido para pago en línea.']);
         $moneda = $stripe['moneda'];
+        if ($tipoPagoStripe === 'oxxo' && $moneda !== 'mxn') {
+            responder(409, ['error' => 'El pago en OXXO solo está disponible en pesos mexicanos (MXN).']);
+        }
         $folio = folioPedido($pedidoId);
         $buscarPagado = $pdo->prepare("SELECT ID_PAGO FROM PAGOS WHERE ID_PEDIDO = ? AND ESTADO IN ('PAGADO','REEMBOLSO_PENDIENTE') LIMIT 1");
         $buscarPagado->execute([$pedidoId]);
@@ -1641,6 +1801,7 @@ try {
             $urlBase = stripeUrlBase($stripe);
             $parametrosStripe = [
                 'mode' => 'payment',
+                'payment_method_types[0]' => $tipoPagoStripe,
                 'locale' => 'es',
                 'success_url' => $urlBase . '/pages/carrito.html?pago=exito&pedido=' . rawurlencode($folio) . '&sesion={CHECKOUT_SESSION_ID}',
                 'cancel_url' => $urlBase . '/pages/carrito.html?pago=cancelado&pedido=' . rawurlencode($folio),
@@ -1656,6 +1817,9 @@ try {
                 'payment_intent_data[metadata][pedido]' => $folio,
                 'payment_intent_data[metadata][pedido_id]' => (string)$pedidoId,
             ];
+            if ($tipoPagoStripe === 'oxxo') {
+                $parametrosStripe['payment_method_options[oxxo][expires_after_days]'] = (string)$stripe['oxxo_expira_dias'];
+            }
             $correoPedido = trim((string)($pedido['CORREO_CLIENTE'] ?? ''));
             if (filter_var($correoPedido, FILTER_VALIDATE_EMAIL)) $parametrosStripe['customer_email'] = $correoPedido;
             $sesionCreada = stripeSolicitud($stripe, 'POST', '/v1/checkout/sessions', $parametrosStripe, 'capri-' . $folio . '-' . bin2hex(random_bytes(8)));
