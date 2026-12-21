@@ -7,7 +7,7 @@ El proyecto usa HTML/CSS/JavaScript, una API PHP y MariaDB. La contraseña de la
 - `index.html`: portada Capri, herramientas y procesos de facturación.
 - `pages/catalogo.html`: catálogo completo con búsqueda, filtros por categoría y ordenamiento.
 - `pages/carrito.html`: detalle de productos y formulario para registrar pedidos.
-- `assets/logo-capri.jpg`: logotipo usado en los encabezados y documentos imprimibles.
+- `assets/logo-capri.png` y `assets/logo-capri-dark.png`: variantes transparentes del logotipo para documentos y temas claro/oscuro.
 
 ## Preparar MariaDB
 

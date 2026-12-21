@@ -1186,6 +1186,10 @@ function actualizarFotoPerfil(event) {
 function aplicarTema(tema) {
   const claro = tema === 'light';
   document.body.classList.toggle('light-mode', claro);
+  document.querySelectorAll('[data-logo-light][data-logo-dark]').forEach(logo => {
+    const rutaLogo = claro ? logo.dataset.logoLight : logo.dataset.logoDark;
+    if (rutaLogo && logo.getAttribute('src') !== rutaLogo) logo.setAttribute('src', rutaLogo);
+  });
   document.querySelectorAll('#theme-toggle, #mobile-theme-toggle').forEach(button => {
     button.textContent = claro ? '☀' : '☾';
     button.setAttribute('aria-label', claro ? 'Activar modo oscuro' : 'Activar modo claro');
@@ -2328,8 +2332,8 @@ function mostrarFacturaGenerada(factura, prefijo) {
 
 function urlLogoCapri() {
   const rutaLogo = window.location.pathname.split('/').includes('pages')
-    ? '../assets/logo-capri.jpg'
-    : 'assets/logo-capri.jpg';
+    ? '../assets/logo-capri.png'
+    : 'assets/logo-capri.png';
   return new URL(rutaLogo, window.location.href).href;
 }
 
@@ -2367,7 +2371,7 @@ function descargarFactura(id) {
         header,.invoice-top,.invoice-columns,.totals{display:flex;justify-content:space-between;gap:24px}
         header{align-items:flex-start;padding-bottom:22px;border-bottom:2px solid #dc2626}
         h1{margin:0;color:#991b1b;font-size:26px}h2{margin:0 0 8px;font-size:15px}
-        .brand{display:grid;justify-items:start;gap:6px;font-size:14px;font-weight:700}.brand img{display:block;width:150px;height:100px;border-radius:8px;background:#f5f5f5;object-fit:contain}.muted{color:#52525b}
+        .brand{display:grid;justify-items:start;gap:6px;font-size:14px;font-weight:700}.brand img{display:block;width:150px;height:100px;border-radius:8px;background:transparent;object-fit:contain}.muted{color:#52525b}
         .folio{text-align:right}.folio strong{display:block;color:#991b1b;font-size:19px}
         .notice{margin:20px 0;padding:12px 14px;border:1px solid #f59e0b;background:#fffbeb;color:#78350f}
         .notice-cancelled{border-color:#dc2626;background:#fef2f2;color:#991b1b}
@@ -2830,7 +2834,7 @@ function descargarOrdenCompra(id) {
     <style>
       *{box-sizing:border-box}body{margin:0;padding:36px;color:#18181b;font:14px Arial,sans-serif}
       main{max-width:900px;margin:0 auto}.top{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:3px solid #b91c1c;padding-bottom:18px}
-      .brand{display:flex;align-items:center;gap:12px}.brand img{display:block;width:132px;height:94px;border-radius:8px;background:#f5f5f5;object-fit:contain}
+      .brand{display:flex;align-items:center;gap:12px}.brand img{display:block;width:132px;height:94px;border-radius:8px;background:transparent;object-fit:contain}
       .brand strong{display:block;font-size:20px;letter-spacing:2px}.brand small,.muted{color:#71717a}
       h1{margin:0;color:#991b1b;text-align:right;font-size:22px}.folio{text-align:right;margin-top:8px;font-size:15px;font-weight:700}
       .meta{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:22px 0}.box{border:1px solid #d4d4d8;border-radius:8px;padding:13px}
