@@ -13,19 +13,29 @@
 <div id="pedido-confirmado" class="window-panel hidden order-confirmation"><h2>Pedido registrado</h2><p>Tu pedido se guardó correctamente.</p><a class="btn btn-primary" href="catalogo.html">Volver al catálogo</a></div>
 
     <section id="win-cli-carrito">
-      <div class="section-header">
-        <h2>Carrito y Registro de Pedido</h2>
-        <span class="process-pill">Confirmar y registrar pedido</span>
+      <div class="checkout-intro">
+        <span class="checkout-eyebrow">COMPRA SEGURA · CAPRI</span>
+        <h1>Finaliza tu compra</h1>
+        <p>Revisa tus productos, completa tus datos y elige cómo quieres pagar.</p>
       </div>
-      <div class="grid-2">
-        <div class="window-panel">
-          <h3>Productos Seleccionados</h3>
+      <div class="section-header">
+        <h2>Tu pedido</h2>
+        <span class="process-pill">Último paso</span>
+      </div>
+      <div class="checkout-layout">
+        <div class="window-panel checkout-order-panel">
+          <div class="checkout-panel-heading">
+            <div><span class="checkout-step-label">01 · RESUMEN</span><h3>Productos seleccionados</h3></div>
+            <a class="checkout-back-link" href="catalogo.html">Seguir comprando</a>
+          </div>
           <div id="carrito-lista"></div>
         </div>
-        <div class="window-panel">
-          <h3>Datos Completos del Pedido</h3>
+        <div class="window-panel checkout-details-panel">
+          <div class="checkout-panel-heading">
+            <div><span class="checkout-step-label">02 · ENTREGA Y PAGO</span><h3>Completa tu pedido</h3></div>
+          </div>
           <div id="pedido-error" class="order-error hidden" role="alert" aria-live="assertive"></div>
-          <form id="checkout-form" onsubmit="event.preventDefault();registrarPedidoCliente(this.querySelector('button[type=submit]'))">
+          <form id="checkout-form" class="checkout-form" onsubmit="event.preventDefault();registrarPedidoCliente(this.querySelector('button[type=submit]'))">
           <div class="grid-2">
             <div class="form-group">
               <label>Nombre / Razón Social</label>
@@ -50,26 +60,54 @@
             <label>Dirección de envío</label>
             <textarea id="cli-direccion" rows="2" placeholder="Calle, número, colonia, ciudad..." maxlength="500" required></textarea>
           </div>
-          <div class="grid-2">
-            <div class="form-group">
-              <label>Método de pago</label>
-              <select id="cli-metodo-pago" onchange="actualizarAvisoPago()">
-                <option>Tarjeta de crédito</option>
-                <option>Tarjeta de débito</option>
-                <option>Pago en establecimientos autorizados</option>
-              </select>
+          <fieldset class="checkout-payment-fieldset">
+            <legend>¿Cómo quieres pagar?</legend>
+            <p class="checkout-payment-hint">Elige cómo pagar. Stripe procesa el pago de forma segura; los datos de tarjeta se ingresan directamente en su plataforma.</p>
+            <div class="checkout-payment-options">
+              <label class="checkout-payment-choice">
+                <input type="radio" name="cli-metodo-pago-visual" value="Tarjeta de crédito" onchange="seleccionarMetodoPagoCheckout(this.value)" checked>
+                <span class="checkout-payment-card">
+                  <span class="checkout-payment-icon" aria-hidden="true">💳</span>
+                  <span class="checkout-payment-copy"><strong>Tarjeta de crédito</strong><small>Pago en línea seguro</small></span>
+                  <span class="checkout-payment-indicator" aria-hidden="true"></span>
+                </span>
+              </label>
+              <label class="checkout-payment-choice">
+                <input type="radio" name="cli-metodo-pago-visual" value="Tarjeta de débito" onchange="seleccionarMetodoPagoCheckout(this.value)">
+                <span class="checkout-payment-card">
+                  <span class="checkout-payment-icon" aria-hidden="true">💳</span>
+                  <span class="checkout-payment-copy"><strong>Tarjeta de débito</strong><small>Pago en línea seguro</small></span>
+                  <span class="checkout-payment-indicator" aria-hidden="true"></span>
+                </span>
+              </label>
+              <label class="checkout-payment-choice">
+                <input type="radio" name="cli-metodo-pago-visual" value="Pago en establecimientos autorizados" onchange="seleccionarMetodoPagoCheckout(this.value)">
+                <span class="checkout-payment-card">
+                  <span class="checkout-payment-icon" aria-hidden="true">🏪</span>
+                  <span class="checkout-payment-copy"><strong>Pago en efectivo</strong><small>Referencia en OXXO y establecimientos autorizados</small></span>
+                  <span class="checkout-payment-indicator" aria-hidden="true"></span>
+                </span>
+              </label>
             </div>
+            <select id="cli-metodo-pago" onchange="actualizarAvisoPago()" hidden aria-hidden="true" tabindex="-1">
+              <option>Tarjeta de crédito</option>
+              <option>Tarjeta de débito</option>
+              <option>Pago en establecimientos autorizados</option>
+            </select>
+          </fieldset>
+          <div id="aviso-pago-seguro" class="payment-notice checkout-security-notice hidden" role="note" aria-live="polite"></div>
+          <div class="grid-2">
             <div class="form-group">
               <label>Fecha deseada de entrega</label>
               <input type="date" id="cli-fecha-entrega">
             </div>
           </div>
-          <div id="aviso-pago-seguro" class="payment-notice hidden" role="note"></div>
           <div class="form-group">
             <label>Observaciones del pedido</label>
             <textarea id="cli-observaciones" rows="2" placeholder="Ej. Entregar en bodega 3..." maxlength="1000"></textarea>
           </div>
-          <button class="btn btn-primary" style="width:100%;" type="submit">Confirmar Pedido y Guardar en Almacén</button>
+          <button class="btn btn-primary checkout-submit" type="submit">Continuar al pago seguro</button>
+          <p id="checkout-submit-note" class="checkout-submit-note">Podrás revisar el total antes de completar el pago.</p>
           </form>
         </div>
       </div>

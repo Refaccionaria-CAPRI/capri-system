@@ -1848,21 +1848,43 @@ function renderConfirmacionPedido(pedido, pagoError = '') {
 // ===================== PAGOS EN LÍNEA (STRIPE CHECKOUT) =====================
 const CLAVE_PAGO_PENDIENTE = 'capri-pago-pendiente';
 
+function seleccionarMetodoPagoCheckout(metodo) {
+  const select = document.getElementById('cli-metodo-pago');
+  if (!select || !Array.from(select.options).some(option => option.value === metodo)) return;
+  select.value = metodo;
+  actualizarAvisoPago();
+}
+
 function actualizarAvisoPago() {
   const select = document.getElementById('cli-metodo-pago');
   const aviso = document.getElementById('aviso-pago-seguro');
   const boton = document.getElementById('checkout-form')?.querySelector('button[type="submit"]');
-  const enLinea = Boolean(select && esMetodoPagoEnLinea(select.value));
+  const nota = document.getElementById('checkout-submit-note');
+  const metodo = select?.value || '';
+  const esOxxo = esMetodoPagoOxxo(metodo);
+  const enLinea = Boolean(select && esMetodoPagoEnLinea(metodo));
+  document.querySelectorAll('input[name="cli-metodo-pago-visual"]').forEach(radio => {
+    radio.checked = radio.value === metodo;
+  });
   if (aviso) {
     aviso.classList.toggle('hidden', !enLinea);
     if (enLinea) {
-      aviso.innerHTML = esMetodoPagoOxxo(select.value)
-        ? '<strong>Pago seguro con Stripe Checkout.</strong> Al confirmar el pedido te redirigiremos a Stripe para generar tu referencia de pago en establecimientos autorizados. El pedido se confirma cuando Stripe acredita el pago y las existencias se descuentan en ese momento.'
-        : '<strong>Pago seguro con Stripe Checkout.</strong> Al confirmar el pedido te redirigiremos a Stripe para introducir los datos de tu tarjeta de forma segura. Las existencias se descuentan cuando Stripe confirma el pago.';
+      aviso.innerHTML = esOxxo
+        ? '<span class="checkout-security-icon" aria-hidden="true">🏪</span><span><strong>Pago en efectivo.</strong> Stripe generará tu referencia. Tu pedido se confirma cuando se acredite el pago.</span>'
+        : '<span class="checkout-security-icon" aria-hidden="true">🔒</span><span><strong>Pago seguro con Stripe.</strong> Te dirigiremos a Stripe para ingresar los datos de tu tarjeta. Capri no almacena los datos de tu tarjeta.</span>';
     }
   }
+  if (nota) {
+    nota.textContent = !enLinea
+      ? 'Tu pedido quedará pendiente de confirmación por Capri.'
+      : esOxxo
+        ? 'Paga tu referencia antes de su vencimiento para confirmar el pedido.'
+        : 'Stripe procesa el pago de forma segura; Capri no almacena los datos de tu tarjeta.';
+  }
   if (boton && !operacionPedidoEnCurso) {
-    boton.textContent = enLinea ? 'Continuar al pago seguro' : 'Confirmar Pedido y Guardar en Almacén';
+    boton.textContent = !enLinea ? 'Confirmar pedido'
+      : esOxxo ? 'Generar referencia de pago'
+        : 'Continuar al pago seguro';
   }
 }
 
@@ -2250,7 +2272,12 @@ async function registrarPedidoCliente(boton) {
     return;
   }
   operacionPedidoEnCurso = true;
-  if (boton) { boton.disabled = true; boton.textContent = 'Procediendo al pago seguro...'; }
+  if (boton) {
+    boton.disabled = true;
+    boton.textContent = esMetodoPagoEnLinea(datos.metodoPago)
+      ? esMetodoPagoOxxo(datos.metodoPago) ? 'Generando referencia...' : 'Conectando con Stripe...'
+      : 'Registrando pedido...';
+  }
   try {
     await iniciarPrecheckoutStripe(datos, boton);
     return;
