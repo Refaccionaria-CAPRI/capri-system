@@ -13,4 +13,18 @@ return [
         'username' => 'admin',
         'password' => 'CAMBIA_ESTA_CONTRASENA',
     ],
+    // Pagos en línea con Stripe Checkout (opcional). Deja las llaves vacías para deshabilitarlos.
+    // El webhook debe apuntar a: https://tu-dominio/api/index.php?ruta=stripe-webhook
+    'stripe' => [
+        'secret_key' => '',
+        'webhook_secret' => '',
+        'moneda' => 'mxn',
+        'expiracion_minutos' => 30,
+        // URL pública del sitio sin diagonal final. Ejemplo: https://capri.mx
+        // Si queda vacía se deduce del dominio de la solicitud.
+        'url_base' => '',
+        // Solo para pruebas automatizadas contra un servidor simulado de Stripe.
+        // En producción no lo definas: se usa https://api.stripe.com.
+        // 'api_base' => 'http://127.0.0.1:8091',
+    ],
 ];

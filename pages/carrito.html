@@ -9,6 +9,7 @@
 <body class="cart-page">
 <header class="cart-page-header"><a class="brand" href="../index.html"><div class="brand-badge">C</div><span>Capri<small> Carrito y pedido</small></span></a><div class="cart-header-actions"><div class="session-indicator hidden"><span><strong data-session-name></strong><small data-session-role></small></span><a class="client-orders-link hidden" href="../index.html?pedidos=1">Mis pedidos</a><button type="button" onclick="cerrarSesionAdmin()">Cerrar sesión</button></div><a class="btn btn-outline" href="catalogo.html">Seguir comprando</a></div></header>
 <main class="cart-page-main">
+<div id="pago-retorno" class="window-panel payment-return hidden" role="status" aria-live="polite"></div>
 <div id="pedido-confirmado" class="window-panel hidden order-confirmation"><h2>Pedido registrado</h2><p>Tu pedido se guardó correctamente.</p><a class="btn btn-primary" href="catalogo.html">Volver al catálogo</a></div>
 
     <section id="win-cli-carrito">
@@ -23,6 +24,7 @@
         </div>
         <div class="window-panel">
           <h3>Datos Completos del Pedido</h3>
+          <div id="pedido-error" class="order-error hidden" role="alert" aria-live="assertive"></div>
           <form id="checkout-form" onsubmit="event.preventDefault();registrarPedidoCliente(this.querySelector('button[type=submit]'))">
           <div class="grid-2">
             <div class="form-group">
@@ -51,7 +53,7 @@
           <div class="grid-2">
             <div class="form-group">
               <label>Método de pago</label>
-              <select id="cli-metodo-pago">
+              <select id="cli-metodo-pago" onchange="actualizarAvisoPago()">
                 <option>Transferencia bancaria</option>
                 <option>Tarjeta de crédito</option>
                 <option>Efectivo contra entrega</option>
@@ -62,6 +64,7 @@
               <input type="date" id="cli-fecha-entrega">
             </div>
           </div>
+          <div id="aviso-pago-seguro" class="payment-notice hidden" role="note"></div>
           <div class="form-group">
             <label>Observaciones del pedido</label>
             <textarea id="cli-observaciones" rows="2" placeholder="Ej. Entregar en bodega 3..." maxlength="1000"></textarea>

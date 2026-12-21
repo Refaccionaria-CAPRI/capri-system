@@ -43,6 +43,8 @@ function validarCsrf(): void
 {
     $metodo = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
     if (!in_array($metodo, ['POST', 'PUT', 'PATCH', 'DELETE'], true)) return;
+    // El webhook de Stripe se autentica con la firma Stripe-Signature, no con sesión.
+    if ((string)($_GET['ruta'] ?? '') === 'stripe-webhook') return;
     $enviado = (string)($_SERVER['HTTP_X_CSRF_TOKEN'] ?? '');
     if ($enviado === '' || !hash_equals(csrfToken(), $enviado)) {
         responder(419, ['error' => 'La sesión expiró o la solicitud no es válida. Recarga la página e inténtalo de nuevo.']);
@@ -121,6 +123,418 @@ function fechaISOValida(string $fecha): bool
 {
     $d = DateTimeImmutable::createFromFormat('!Y-m-d', $fecha);
     return $d !== false && $d->format('Y-m-d') === $fecha;
+}
+
+function longitudTexto(string $valor): int
+{
+    return function_exists('mb_strlen') ? mb_strlen($valor, 'UTF-8') : strlen($valor);
+}
+
+function enteroEnRango(mixed $valor, int $min, int $max): ?int
+{
+    if (is_int($valor)) return ($valor >= $min && $valor <= $max) ? $valor : null;
+    if (!is_string($valor)) return null;
+    $valor = trim($valor);
+    if (!preg_match('/^\d{1,10}$/', $valor)) return null;
+    $numero = (int)$valor;
+    return ($numero >= $min && $numero <= $max) ? $numero : null;
+}
+
+function montoValido(mixed $valor, float $max = 9999999999.99): ?float
+{
+    if (is_string($valor)) $valor = trim($valor);
+    if (!is_int($valor) && !is_float($valor) && !is_string($valor)) return null;
+    if (!is_numeric($valor)) return null;
+    $monto = (float)$valor;
+    if (!is_finite($monto) || $monto < 0 || $monto > $max) return null;
+    return round($monto, 2);
+}
+
+function resolverProveedorProducto(PDO $pdo, mixed $valor): ?int
+{
+    if ($valor === null) return 0;
+    if (is_string($valor)) $valor = trim($valor);
+    if ($valor === '' || $valor === 0 || $valor === '0') return 0;
+    if (!is_int($valor) && !is_string($valor)) return null;
+    $proveedorId = enteroEnRango($valor, 1, 4294967295);
+    if ($proveedorId === null) return null;
+    $stmt = $pdo->prepare('SELECT ID_PROVEEDOR FROM PROVEEDOR WHERE ID_PROVEEDOR = ? LIMIT 1');
+    $stmt->execute([$proveedorId]);
+    return $stmt->fetchColumn() ? $proveedorId : null;
+}
+
+// Descuenta el stock del pedido una sola vez, al confirmarlo o facturarlo.
+function descontarStockPedido(PDO $pdo, int $pedidoId): void
+{
+    $lock = $pdo->prepare('SELECT STOCK_DESCONTADO FROM PEDIDOS WHERE ID_PEDIDO = ? LIMIT 1 FOR UPDATE');
+    $lock->execute([$pedidoId]);
+    $flag = $lock->fetchColumn();
+    if ($flag === false) throw new DomainException('El pedido no existe.');
+    if ((int)$flag === 1) return;
+
+    $detalles = $pdo->prepare('SELECT ID_PRODUCTO, CANTIDAD FROM DETALLE_PEDIDO WHERE ID_PEDIDO = ? ORDER BY ID_PRODUCTO FOR UPDATE');
+    $detalles->execute([$pedidoId]);
+    $producto = $pdo->prepare('SELECT NOMBRE_PRODUCTO, STOCK FROM PRODUCTO WHERE ID_PRODUCTO = ? LIMIT 1 FOR UPDATE');
+    $actualizar = $pdo->prepare('UPDATE PRODUCTO SET STOCK = STOCK - ? WHERE ID_PRODUCTO = ?');
+    foreach ($detalles->fetchAll() as $detalle) {
+        $productoId = (string)$detalle['ID_PRODUCTO'];
+        $cantidad = (int)$detalle['CANTIDAD'];
+        $producto->execute([$productoId]);
+        $fila = $producto->fetch();
+        if (!$fila) throw new DomainException('El producto ' . $productoId . ' del pedido ya no existe.');
+        if ((int)$fila['STOCK'] < $cantidad) {
+            throw new DomainException('Stock insuficiente para ' . $fila['NOMBRE_PRODUCTO'] . ' (' . $productoId . ') al confirmar o facturar el pedido.');
+        }
+        $actualizar->execute([$cantidad, $productoId]);
+    }
+    $pdo->prepare('UPDATE PEDIDOS SET STOCK_DESCONTADO = 1 WHERE ID_PEDIDO = ?')->execute([$pedidoId]);
+}
+
+// Repone el stock del pedido solo si antes se había descontado.
+function reponerStockPedido(PDO $pdo, int $pedidoId): void
+{
+    $lock = $pdo->prepare('SELECT STOCK_DESCONTADO FROM PEDIDOS WHERE ID_PEDIDO = ? LIMIT 1 FOR UPDATE');
+    $lock->execute([$pedidoId]);
+    $flag = $lock->fetchColumn();
+    if ($flag === false) throw new DomainException('El pedido no existe.');
+    if ((int)$flag !== 1) return;
+
+    $detalles = $pdo->prepare('SELECT ID_PRODUCTO, CANTIDAD FROM DETALLE_PEDIDO WHERE ID_PEDIDO = ? ORDER BY ID_PRODUCTO FOR UPDATE');
+    $detalles->execute([$pedidoId]);
+    $reponer = $pdo->prepare('UPDATE PRODUCTO SET STOCK = STOCK + ? WHERE ID_PRODUCTO = ?');
+    foreach ($detalles->fetchAll() as $detalle) {
+        $reponer->execute([(int)$detalle['CANTIDAD'], $detalle['ID_PRODUCTO']]);
+    }
+    $pdo->prepare('UPDATE PEDIDOS SET STOCK_DESCONTADO = 0 WHERE ID_PEDIDO = ?')->execute([$pedidoId]);
+}
+
+// ---------- PAGOS EN LÍNEA (STRIPE CHECKOUT) ----------
+function metodosPagoEnLinea(): array
+{
+    return ['Tarjeta de crédito'];
+}
+
+function stripeConfig(array $config): ?array
+{
+    $stripe = $config['stripe'] ?? null;
+    if (!is_array($stripe)) return null;
+    $secretKey = trim((string)($stripe['secret_key'] ?? ''));
+    if ($secretKey === '' || stripos($secretKey, 'CAMBIA') !== false || !preg_match('/^(sk|rk)_(test|live)_[A-Za-z0-9_]+$/', $secretKey)) {
+        return null;
+    }
+    $webhookSecret = trim((string)($stripe['webhook_secret'] ?? ''));
+    if ($webhookSecret === '' || stripos($webhookSecret, 'CAMBIA') !== false) return null;
+    $moneda = strtolower(trim((string)($stripe['moneda'] ?? 'mxn')));
+    if (!preg_match('/^[a-z]{3}$/', $moneda)) $moneda = 'mxn';
+    $expiracion = (int)($stripe['expiracion_minutos'] ?? 30);
+    if ($expiracion < 30 || $expiracion > 1439) $expiracion = 30;
+    $apiBase = rtrim(trim((string)($stripe['api_base'] ?? '')), '/');
+    if ($apiBase === '' || !preg_match('#^https?://#i', $apiBase)) $apiBase = 'https://api.stripe.com';
+    $urlBase = trim((string)($stripe['url_base'] ?? ''));
+    if ($urlBase !== '' && !preg_match('#^https?://#i', $urlBase)) $urlBase = '';
+    return [
+        'secret_key' => $secretKey,
+        'webhook_secret' => $webhookSecret,
+        'moneda' => $moneda,
+        'expiracion_minutos' => $expiracion,
+        'api_base' => $apiBase,
+        'url_base' => $urlBase !== '' ? rtrim($urlBase, '/') : '',
+    ];
+}
+
+function truncarDetallePago(string $texto, int $maximo = 255): string
+{
+    if (function_exists('mb_substr')) return mb_substr($texto, 0, $maximo, 'UTF-8');
+    return substr($texto, 0, $maximo);
+}
+
+function stripeSolicitud(array $stripe, string $metodo, string $ruta, array $parametros = [], ?string $claveIdempotencia = null): array
+{
+    if (!function_exists('curl_init')) throw new RuntimeException('La extensión cURL de PHP no está habilitada.');
+    $metodo = strtoupper($metodo);
+    $url = $stripe['api_base'] . $ruta;
+    $cabeceras = [
+        'Authorization: Bearer ' . $stripe['secret_key'],
+        'Accept: application/json',
+    ];
+    $opciones = [
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_CONNECTTIMEOUT => 5,
+        CURLOPT_TIMEOUT => 20,
+        CURLOPT_CUSTOMREQUEST => $metodo,
+        CURLOPT_FOLLOWLOCATION => false,
+    ];
+    if ($metodo === 'GET') {
+        if ($parametros) $url .= (str_contains($url, '?') ? '&' : '?') . http_build_query($parametros);
+    } else {
+        $cabeceras[] = 'Content-Type: application/x-www-form-urlencoded';
+        $opciones[CURLOPT_POSTFIELDS] = http_build_query($parametros);
+        if ($claveIdempotencia !== null && $claveIdempotencia !== '') {
+            $cabeceras[] = 'Idempotency-Key: ' . $claveIdempotencia;
+        }
+    }
+    $opciones[CURLOPT_HTTPHEADER] = $cabeceras;
+    $ch = curl_init($url);
+    if ($ch === false) throw new RuntimeException('No se pudo inicializar cURL.');
+    curl_setopt_array($ch, $opciones);
+    $respuesta = curl_exec($ch);
+    $estadoHttp = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+    $errorCurl = curl_error($ch);
+    curl_close($ch);
+    if (!is_string($respuesta)) {
+        throw new RuntimeException('Stripe no respondió: ' . ($errorCurl !== '' ? $errorCurl : 'error de conexión'));
+    }
+    $datos = json_decode($respuesta, true);
+    if (!is_array($datos)) {
+        throw new RuntimeException('Stripe devolvió una respuesta no válida (HTTP ' . $estadoHttp . ').');
+    }
+    if ($estadoHttp < 200 || $estadoHttp >= 300) {
+        $detalle = (string)($datos['error']['message'] ?? ('HTTP ' . $estadoHttp));
+        throw new RuntimeException('Stripe rechazó la solicitud: ' . $detalle);
+    }
+    return $datos;
+}
+
+function stripeUrlBase(array $stripe): string
+{
+    if (!empty($stripe['url_base'])) return (string)$stripe['url_base'];
+    $host = trim((string)($_SERVER['HTTP_HOST'] ?? ''));
+    if ($host === '' || !preg_match('/^[A-Za-z0-9.\-:\[\]]+$/', $host)) {
+        throw new RuntimeException('No se pudo determinar el dominio público para el retorno de Stripe. Configura stripe.url_base.');
+    }
+    $https = (!empty($_SERVER['HTTPS']) && strtolower((string)$_SERVER['HTTPS']) !== 'off');
+    if (!$https && strtolower(trim((string)($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? ''))) === 'https') $https = true;
+    $script = str_replace('\\', '/', (string)($_SERVER['SCRIPT_NAME'] ?? '/api/index.php'));
+    $basePath = preg_replace('#/api$#', '', rtrim(dirname($script), '/'));
+    return ($https ? 'https' : 'http') . '://' . $host . $basePath;
+}
+
+function stripeFirmaValida(string $payload, string $cabecera, string $secreto, int $toleranciaSegundos = 300): bool
+{
+    if ($cabecera === '' || $secreto === '') return false;
+    $timestamp = null;
+    $firmas = [];
+    foreach (explode(',', $cabecera) as $parte) {
+        $parte = trim($parte);
+        if ($parte === '' || !str_contains($parte, '=')) continue;
+        [$clave, $valor] = explode('=', $parte, 2);
+        $clave = trim($clave);
+        $valor = trim($valor);
+        if ($clave === 't' && ctype_digit($valor)) $timestamp = (int)$valor;
+        if ($clave === 'v1' && $valor !== '') $firmas[] = $valor;
+    }
+    if ($timestamp === null || !$firmas) return false;
+    if (abs(time() - $timestamp) > $toleranciaSegundos) return false;
+    $esperada = hash_hmac('sha256', $timestamp . '.' . $payload, $secreto);
+    foreach ($firmas as $firma) {
+        if (hash_equals($esperada, $firma)) return true;
+    }
+    return false;
+}
+
+function mapPago(array $p): array
+{
+    return [
+        'id' => (int)$p['ID_PAGO'],
+        'pedidoId' => folioPedido($p['ID_PEDIDO']),
+        'proveedor' => (string)$p['PROVEEDOR'],
+        'estado' => strtoupper((string)$p['ESTADO']),
+        'monto' => (float)$p['MONTO'],
+        'moneda' => (string)$p['MONEDA'],
+        'fechaCreacion' => (string)($p['FECHA_CREACION'] ?? ''),
+        'fechaPago' => (string)($p['FECHA_PAGO'] ?? ''),
+        'detalle' => (string)($p['DETALLE'] ?? ''),
+    ];
+}
+
+function agregarPagoPedidos(PDO $pdo, array $pedidos): array
+{
+    foreach ($pedidos as &$pedido) {
+        $pedido['pagoEstado'] = '';
+        $pedido['pagoProveedor'] = '';
+        $pedido['pagoFecha'] = '';
+    }
+    unset($pedido);
+    $ids = array_values(array_unique(array_filter(
+        array_map(static fn(array $p): int => (int)($p['idInterno'] ?? 0), $pedidos),
+        static fn(int $id): bool => $id > 0
+    )));
+    if (!$ids) return $pedidos;
+    $placeholders = implode(',', array_fill(0, count($ids), '?'));
+    $stmt = $pdo->prepare("SELECT ID_PEDIDO, ESTADO, PROVEEDOR, FECHA_PAGO FROM PAGOS WHERE ID_PEDIDO IN ($placeholders) ORDER BY ID_PAGO DESC");
+    $stmt->execute($ids);
+    $ultimo = [];
+    foreach ($stmt->fetchAll() as $fila) {
+        $idPedido = (int)$fila['ID_PEDIDO'];
+        if (!isset($ultimo[$idPedido])) $ultimo[$idPedido] = $fila;
+    }
+    foreach ($pedidos as &$pedido) {
+        $fila = $ultimo[(int)$pedido['idInterno']] ?? null;
+        if (!$fila) continue;
+        $pedido['pagoEstado'] = strtoupper((string)$fila['ESTADO']);
+        $pedido['pagoProveedor'] = (string)$fila['PROVEEDOR'];
+        $pedido['pagoFecha'] = !empty($fila['FECHA_PAGO']) ? date('Y-m-d H:i', strtotime((string)$fila['FECHA_PAGO'])) : '';
+    }
+    unset($pedido);
+    return $pedidos;
+}
+
+function obtenerResumenPagoPedido(PDO $pdo, int $pedidoId, ?int $pagoId = null): ?array
+{
+    $stmtPedido = $pdo->prepare(
+        "SELECT p.ID_PEDIDO, p.ESTADO_PEDIDO, p.FECHA_PEDIDO, p.FECHA_ENTREGA, mp.METODO, vt.TOTAL
+         FROM PEDIDOS p
+         LEFT JOIN METODOS_PAGO mp ON mp.ID_METODO_PAGO = p.ID_METODO_PAGO
+         LEFT JOIN V_PEDIDOS_TOTALES vt ON vt.ID_PEDIDO = p.ID_PEDIDO
+         WHERE p.ID_PEDIDO = ? LIMIT 1"
+    );
+    $stmtPedido->execute([$pedidoId]);
+    $pedido = $stmtPedido->fetch();
+    if (!$pedido) return null;
+    if ($pagoId !== null) {
+        $stmtPago = $pdo->prepare('SELECT * FROM PAGOS WHERE ID_PAGO = ? AND ID_PEDIDO = ? LIMIT 1');
+        $stmtPago->execute([$pagoId, $pedidoId]);
+    } else {
+        $stmtPago = $pdo->prepare('SELECT * FROM PAGOS WHERE ID_PEDIDO = ? ORDER BY ID_PAGO DESC LIMIT 1');
+        $stmtPago->execute([$pedidoId]);
+    }
+    $filaPago = $stmtPago->fetch();
+    return [
+        'pago' => $filaPago ? mapPago($filaPago) : null,
+        'pedido' => [
+            'id' => folioPedido($pedido['ID_PEDIDO']),
+            'estado' => strtoupper((string)($pedido['ESTADO_PEDIDO'] ?? 'PENDIENTE')),
+            'fecha' => date('Y-m-d', strtotime((string)$pedido['FECHA_PEDIDO'])),
+            'fechaEntrega' => (string)($pedido['FECHA_ENTREGA'] ?? ''),
+            'metodoPago' => (string)($pedido['METODO'] ?? ''),
+            'total' => (float)($pedido['TOTAL'] ?? 0),
+        ],
+    ];
+}
+
+// Sincroniza un pago local con la sesión de Stripe ya consultada o recibida por webhook.
+function aplicarSesionStripe(PDO $pdo, array $sesion): ?array
+{
+    $sesionId = trim((string)($sesion['id'] ?? ''));
+    if ($sesionId === '') return null;
+    $buscar = $pdo->prepare('SELECT ID_PAGO, ID_PEDIDO FROM PAGOS WHERE ID_SESION = ? LIMIT 1');
+    $buscar->execute([$sesionId]);
+    $pagoRef = $buscar->fetch();
+    if (!$pagoRef) return null;
+    $pagoId = (int)$pagoRef['ID_PAGO'];
+    $pedidoId = (int)$pagoRef['ID_PEDIDO'];
+
+    $estadoSesion = strtolower(trim((string)($sesion['status'] ?? '')));
+    $estadoPagoStripe = strtolower(trim((string)($sesion['payment_status'] ?? '')));
+    $amountTotal = isset($sesion['amount_total']) && is_numeric($sesion['amount_total']) ? (int)$sesion['amount_total'] : null;
+    $currency = strtolower(trim((string)($sesion['currency'] ?? '')));
+    $intento = $sesion['payment_intent'] ?? '';
+    if (is_array($intento)) $intento = $intento['id'] ?? '';
+    $intento = trim((string)$intento);
+    if ($intento !== '') $intento = substr($intento, 0, 255);
+
+    $pdo->beginTransaction();
+    try {
+        // Orden de bloqueo: PEDIDOS -> PAGOS (igual que en la creación de sesiones y cancelación).
+        $lockPedido = $pdo->prepare('SELECT ID_PEDIDO, ESTADO_PEDIDO, STOCK_DESCONTADO FROM PEDIDOS WHERE ID_PEDIDO = ? LIMIT 1 FOR UPDATE');
+        $lockPedido->execute([$pedidoId]);
+        $pedido = $lockPedido->fetch();
+        if (!$pedido) { $pdo->rollBack(); return null; }
+        $lockPago = $pdo->prepare('SELECT * FROM PAGOS WHERE ID_PAGO = ? LIMIT 1 FOR UPDATE');
+        $lockPago->execute([$pagoId]);
+        $pago = $lockPago->fetch();
+        if (!$pago) { $pdo->rollBack(); return null; }
+
+        $esperado = (int)round(((float)$pago['MONTO']) * 100);
+        $monedaEsperada = strtolower(trim((string)$pago['MONEDA']));
+        $montoCoincide = $amountTotal !== null && $amountTotal === $esperado && $currency === $monedaEsperada;
+        $estadoLocalPago = strtoupper((string)$pago['ESTADO']);
+
+        if (!$montoCoincide) {
+            if ($estadoLocalPago === 'PENDIENTE' && ($estadoPagoStripe === 'paid' || $estadoPagoStripe === 'no_payment_required' || in_array($estadoSesion, ['complete', 'expired'], true))) {
+                $pdo->prepare('UPDATE PAGOS SET DETALLE = ? WHERE ID_PAGO = ?')
+                    ->execute([truncarDetallePago('La sesión de Stripe no coincide en monto o moneda; revisar manualmente.'), $pagoId]);
+            }
+            error_log('[Capri API] Sesión Stripe ' . $sesionId . ' con monto o moneda distinta al pago ' . $pagoId . '.');
+            $pdo->commit();
+        } else {
+            $pagado = in_array($estadoPagoStripe, ['paid', 'no_payment_required'], true);
+            if ($pagado) {
+                $yaPagado = in_array($estadoLocalPago, ['PAGADO', 'REEMBOLSO_PENDIENTE'], true);
+                if (!$yaPagado) {
+                    $estadoPedido = strtoupper((string)$pedido['ESTADO_PEDIDO']);
+                    $detalle = 'Pago confirmado por Stripe.';
+                    if ($estadoPedido === 'CANCELADO') {
+                        $nuevoEstadoPago = 'REEMBOLSO_PENDIENTE';
+                        $detalle = 'Pago recibido con el pedido cancelado; gestionar reembolso en Stripe.';
+                    } else {
+                        $nuevoEstadoPago = 'PAGADO';
+                        if ($estadoPedido === 'PENDIENTE') {
+                            $pdo->exec('SAVEPOINT capri_pago_stock');
+                            try {
+                                descontarStockPedido($pdo, $pedidoId);
+                                $pdo->prepare("UPDATE PEDIDOS SET ESTADO_PEDIDO = 'CONFIRMADO', FECHA_CONFIRMACION = COALESCE(FECHA_CONFIRMACION, NOW()) WHERE ID_PEDIDO = ? AND ESTADO_PEDIDO = 'PENDIENTE'")->execute([$pedidoId]);
+                                $pdo->exec('RELEASE SAVEPOINT capri_pago_stock');
+                            } catch (DomainException $e) {
+                                $pdo->exec('ROLLBACK TO SAVEPOINT capri_pago_stock');
+                                $pdo->exec('RELEASE SAVEPOINT capri_pago_stock');
+                                $detalle = 'Pago recibido, pero el pedido no se confirmó: ' . $e->getMessage();
+                                error_log('[Capri API] Pago ' . $sesionId . ' recibido sin stock suficiente para confirmar el pedido ' . $pedidoId . ': ' . $e->getMessage());
+                            }
+                        } else {
+                            $detalle = 'Pago confirmado por Stripe; el pedido ya estaba en estado ' . $estadoPedido . '.';
+                        }
+                    }
+                    $pdo->prepare('UPDATE PAGOS SET ESTADO = ?, FECHA_PAGO = COALESCE(FECHA_PAGO, NOW()), ID_INTENTO_PAGO = COALESCE(?, ID_INTENTO_PAGO), DETALLE = ? WHERE ID_PAGO = ?')
+                        ->execute([$nuevoEstadoPago, $intento !== '' ? $intento : null, truncarDetallePago($detalle), $pagoId]);
+                } elseif ($intento !== '' && empty($pago['ID_INTENTO_PAGO'])) {
+                    $pdo->prepare('UPDATE PAGOS SET ID_INTENTO_PAGO = ? WHERE ID_PAGO = ?')->execute([$intento, $pagoId]);
+                }
+            } elseif ($estadoSesion === 'expired') {
+                if ($estadoLocalPago === 'PENDIENTE') {
+                    $pdo->prepare("UPDATE PAGOS SET ESTADO = 'EXPIRADO', DETALLE = ? WHERE ID_PAGO = ?")
+                        ->execute(['La sesión de pago expiró sin completarse.', $pagoId]);
+                }
+            } elseif ($estadoSesion === 'complete' && $estadoPagoStripe === 'unpaid') {
+                if ($estadoLocalPago === 'PENDIENTE') {
+                    $pdo->prepare('UPDATE PAGOS SET DETALLE = ? WHERE ID_PAGO = ?')
+                        ->execute(['Pago en proceso en Stripe (método de pago diferido).', $pagoId]);
+                }
+            }
+            $pdo->commit();
+        }
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        throw $e;
+    }
+    return obtenerResumenPagoPedido($pdo, $pedidoId, $pagoId);
+}
+
+function marcarPagoFallidoStripe(PDO $pdo, string $sesionId): void
+{
+    $buscar = $pdo->prepare('SELECT ID_PAGO, ID_PEDIDO FROM PAGOS WHERE ID_SESION = ? LIMIT 1');
+    $buscar->execute([$sesionId]);
+    $pagoRef = $buscar->fetch();
+    if (!$pagoRef) return;
+    $pagoId = (int)$pagoRef['ID_PAGO'];
+    $pedidoId = (int)$pagoRef['ID_PEDIDO'];
+    $pdo->beginTransaction();
+    try {
+        $lockPedido = $pdo->prepare('SELECT ID_PEDIDO FROM PEDIDOS WHERE ID_PEDIDO = ? LIMIT 1 FOR UPDATE');
+        $lockPedido->execute([$pedidoId]);
+        if (!$lockPedido->fetch()) { $pdo->rollBack(); return; }
+        $lockPago = $pdo->prepare('SELECT ESTADO FROM PAGOS WHERE ID_PAGO = ? LIMIT 1 FOR UPDATE');
+        $lockPago->execute([$pagoId]);
+        $estado = $lockPago->fetchColumn();
+        if ($estado !== false && strtoupper((string)$estado) === 'PENDIENTE') {
+            $pdo->prepare("UPDATE PAGOS SET ESTADO = 'FALLIDO', DETALLE = ? WHERE ID_PAGO = ?")
+                ->execute(['Stripe reportó un pago fallido.', $pagoId]);
+        }
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        throw $e;
+    }
 }
 
 function mapPedido(array $p): array
@@ -378,6 +792,44 @@ try {
     $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
     validarCsrf();
 
+    // ---------- WEBHOOK DE STRIPE ----------
+    if ($method === 'POST' && $route === 'stripe-webhook') {
+        $stripe = stripeConfig($config);
+        if (!$stripe || ($stripe['webhook_secret'] ?? '') === '') {
+            error_log('[Capri API] Webhook de Stripe recibido sin webhook_secret configurado.');
+            responder(503, ['error' => 'Webhook de pagos no configurado.']);
+        }
+        $payload = (string)file_get_contents('php://input');
+        $cabeceraFirma = (string)($_SERVER['HTTP_STRIPE_SIGNATURE'] ?? '');
+        if (!stripeFirmaValida($payload, $cabeceraFirma, (string)$stripe['webhook_secret'])) {
+            error_log('[Capri API] Firma de webhook de Stripe inválida.');
+            responder(400, ['error' => 'Firma de webhook no válida.']);
+        }
+        $evento = json_decode($payload, true);
+        if (!is_array($evento) || empty($evento['type'])) {
+            responder(400, ['error' => 'Evento de webhook no válido.']);
+        }
+        $tipoEvento = (string)$evento['type'];
+        $objeto = $evento['data']['object'] ?? null;
+        $sesionId = is_array($objeto) ? trim((string)($objeto['id'] ?? '')) : '';
+        if ($sesionId === '' || !preg_match('/^cs_[A-Za-z0-9_]{5,240}$/', $sesionId)) {
+            responder(200, ['received' => true, 'ignored' => true]);
+        }
+        try {
+            if (in_array($tipoEvento, ['checkout.session.completed', 'checkout.session.async_payment_succeeded', 'checkout.session.expired'], true)) {
+                // Se consulta la sesión en Stripe para aplicar el estado real y no depender solo del evento.
+                $sesionStripe = stripeSolicitud($stripe, 'GET', '/v1/checkout/sessions/' . rawurlencode($sesionId));
+                aplicarSesionStripe($pdo, $sesionStripe);
+            } elseif ($tipoEvento === 'checkout.session.async_payment_failed') {
+                marcarPagoFallidoStripe($pdo, $sesionId);
+            }
+        } catch (Throwable $e) {
+            error_log('[Capri API] Error procesando webhook Stripe ' . $tipoEvento . ': ' . $e->getMessage());
+            responder(500, ['error' => 'No se pudo procesar el evento de pago.']);
+        }
+        responder(200, ['received' => true]);
+    }
+
     // ---------- SESIÓN / AUTH ----------
     if ($method === 'GET' && $route === 'session') {
         $user = usuarioSesion($pdo);
@@ -463,8 +915,8 @@ try {
         $name = trim((string)($input['nombre'] ?? ''));
         $email = strtolower(trim((string)($input['email'] ?? '')));
         $password = (string)($input['password'] ?? '');
-        if ($name === '' || strlen($name) > 80 || !filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($email) > 100 || strlen($password) < 8) {
-            responder(422, ['error' => 'Completa los datos y usa una contraseña de al menos 8 caracteres.']);
+        if ($name === '' || strlen($name) > 80 || !filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($email) > 100 || strlen($password) < 8 || strlen($password) > 200) {
+            responder(422, ['error' => 'Completa los datos y usa una contraseña de entre 8 y 200 caracteres.']);
         }
         $pdo->beginTransaction();
         try {
@@ -606,6 +1058,13 @@ try {
             'categorias' => array_values($categories),
             'metodosPago' => array_values($paymentMethods),
         ];
+        $stripeEnLinea = stripeConfig($config);
+        $metodosEnLinea = array_values(array_intersect($paymentMethods, metodosPagoEnLinea()));
+        $payload['pagoEnLinea'] = [
+            'proveedor' => 'STRIPE',
+            'habilitado' => $stripeEnLinea !== null && count($metodosEnLinea) > 0,
+            'metodos' => $metodosEnLinea,
+        ];
         if ($esAdmin) {
             $suppliers = $pdo->query("SELECT ID_PROVEEDOR, NOMBRE_PROVEEDOR FROM PROVEEDOR WHERE ESTADO_PROVEEDOR = 1 ORDER BY NOMBRE_PROVEEDOR")->fetchAll();
             $payload['proveedores'] = array_map(static fn(array $p): array => ['id' => (string)$p['ID_PROVEEDOR'], 'nombre' => $p['NOMBRE_PROVEEDOR']], $suppliers);
@@ -656,11 +1115,26 @@ try {
         $id = trim((string)($_POST['id'] ?? ''));
         $name = trim((string)($_POST['nombre'] ?? ''));
         $category = trim((string)($_POST['categoria'] ?? ''));
+        $brand = trim((string)($_POST['marca'] ?? ''));
+        $model = trim((string)($_POST['modelo'] ?? ''));
+        $features = trim((string)($_POST['caracteristicas'] ?? ''));
         $images = $_FILES['imagenes'] ?? null;
         $fileCount = is_array($images['name'] ?? null) ? count($images['name']) : 0;
-        if (!preg_match('/^[A-Za-z0-9_-]{1,20}$/', $id) || $name === '' || strlen($name) > 80 || $category === '' || $fileCount > 8) {
+        if (!preg_match('/^[A-Za-z0-9_-]{1,20}$/', $id) || $name === '' || longitudTexto($name) > 80 || $category === '' || longitudTexto($category) > 40 || $fileCount > 8) {
             responder(422, ['error' => 'Revisa el SKU, el nombre, la categoría y el máximo de 8 fotos.']);
         }
+        if (longitudTexto($brand) > 30 || longitudTexto($model) > 30 || longitudTexto($features) > 2000) {
+            responder(422, ['error' => 'La marca y el modelo admiten máximo 30 caracteres; las características, máximo 2000.']);
+        }
+        $cost = montoValido($_POST['costo'] ?? 0);
+        $price = montoValido($_POST['precio'] ?? 0);
+        $stock = enteroEnRango($_POST['stock'] ?? 0, 0, 1000000000);
+        $stockMin = enteroEnRango($_POST['stockMin'] ?? 0, 0, 1000000000);
+        if ($cost === null || $price === null || $stock === null || $stockMin === null) {
+            responder(422, ['error' => 'Revisa el costo, el precio, el stock y el stock mínimo.']);
+        }
+        $providerId = resolverProveedorProducto($pdo, $_POST['proveedorId'] ?? '');
+        if ($providerId === null) responder(422, ['error' => 'El proveedor seleccionado no existe.']);
         $categoryQuery = $pdo->prepare('SELECT ID_CATEGORIA FROM CATEGORIA WHERE NOMBRE_CATEGORIA = ? LIMIT 1');
         $categoryQuery->execute([$category]);
         $categoryId = $categoryQuery->fetchColumn();
@@ -669,10 +1143,9 @@ try {
         try {
             $pdo->beginTransaction();
             $create = $pdo->prepare('INSERT INTO PRODUCTO (ID_PRODUCTO, ID_CATEGORIA, ID_USUARIO_ALTA, NOMBRE_PRODUCTO, DESCRIPCION_PRODUCTO, MARCA, MODELO, COSTO, PRECIO_VENTA, STOCK, STOCK_MINIMO) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
-            $create->execute([$id, $categoryId, (int)($_SESSION['user_id'] ?? 0) ?: null, $name, trim((string)($_POST['caracteristicas'] ?? '')), trim((string)($_POST['marca'] ?? '')) ?: null, trim((string)($_POST['modelo'] ?? '')) ?: null, max(0, (float)($_POST['costo'] ?? 0)), max(0, (float)($_POST['precio'] ?? 0)), max(0, (int)($_POST['stock'] ?? 0)), max(0, (int)($_POST['stockMin'] ?? 0))]);
-            $providerId = (int)($_POST['proveedorId'] ?? 0);
+            $create->execute([$id, $categoryId, (int)($_SESSION['user_id'] ?? 0) ?: null, $name, $features, $brand ?: null, $model ?: null, $cost, $price, $stock, $stockMin]);
             if ($providerId > 0) {
-                $pdo->prepare('INSERT INTO PRODUCTO_PROVEEDOR (ID_PRODUCTO, ID_PROVEEDOR, COSTO_ACORDADO) VALUES (?, ?, ?)')->execute([$id, $providerId, (float)($_POST['costo'] ?? 0)]);
+                $pdo->prepare('INSERT INTO PRODUCTO_PROVEEDOR (ID_PRODUCTO, ID_PROVEEDOR, COSTO_ACORDADO) VALUES (?, ?, ?)')->execute([$id, $providerId, $cost]);
             }
             if ($fileCount) {
                 $uploadRoot = dirname(__DIR__) . '/uploads/productos/' . rawurlencode($id);
@@ -702,46 +1175,68 @@ try {
             if ($e instanceof PDOException && str_contains($e->getMessage(), '1062')) responder(409, ['error' => 'Ese SKU ya está registrado.']);
             throw $e;
         }
-        responder(201, ['producto' => ['id'=>$id, 'nombre'=>$name, 'categoria'=>$category, 'marca'=>(string)($_POST['marca'] ?? ''), 'modelo'=>(string)($_POST['modelo'] ?? ''), 'caracteristicas'=>(string)($_POST['caracteristicas'] ?? ''), 'costo'=>(float)($_POST['costo'] ?? 0), 'precio'=>(float)($_POST['precio'] ?? 0), 'stock'=>(int)($_POST['stock'] ?? 0), 'stockMin'=>(int)($_POST['stockMin'] ?? 0), 'proveedorId'=>(string)($_POST['proveedorId'] ?? ''), 'disponible'=>true, 'imagenes'=>array_map(static fn($file) => 'uploads/productos/' . rawurlencode($id) . '/' . basename($file), $uploaded)]]);
+        responder(201, ['producto' => ['id'=>$id, 'nombre'=>$name, 'categoria'=>$category, 'marca'=>$brand, 'modelo'=>$model, 'caracteristicas'=>$features, 'costo'=>$cost, 'precio'=>$price, 'stock'=>$stock, 'stockMin'=>$stockMin, 'proveedorId'=>$providerId > 0 ? (string)$providerId : '', 'disponible'=>true, 'imagenes'=>array_map(static fn($file) => 'uploads/productos/' . rawurlencode($id) . '/' . basename($file), $uploaded)]]);
     }
 
     if (($method === 'PUT' || $method === 'PATCH') && $route === 'productos') {
         usuarioAdminRequerido($pdo);
         $input = obtenerJson();
         $id = trim((string)($input['id'] ?? $_GET['id'] ?? ''));
-        if ($id === '') responder(422, ['error' => 'Falta el SKU del producto.']);
+        if ($id === '' || longitudTexto($id) > 20) responder(422, ['error' => 'Falta el SKU del producto.']);
         $stmt = $pdo->prepare('SELECT * FROM PRODUCTO WHERE ID_PRODUCTO = ? LIMIT 1');
         $stmt->execute([$id]);
         $current = $stmt->fetch();
         if (!$current) responder(404, ['error' => 'El producto no existe.']);
         $name = trim((string)($input['nombre'] ?? $current['NOMBRE_PRODUCTO']));
-        $category = trim((string)($input['categoria'] ?? ''));
+        if ($name === '' || longitudTexto($name) > 80) responder(422, ['error' => 'El nombre del producto es obligatorio y admite máximo 80 caracteres.']);
+        $features = array_key_exists('caracteristicas', $input) ? trim((string)$input['caracteristicas']) : (string)($current['DESCRIPCION_PRODUCTO'] ?? '');
+        if (longitudTexto($features) > 2000) responder(422, ['error' => 'Las características admiten máximo 2000 caracteres.']);
+        $brand = array_key_exists('marca', $input) ? trim((string)$input['marca']) : (string)($current['MARCA'] ?? '');
+        $model = array_key_exists('modelo', $input) ? trim((string)$input['modelo']) : (string)($current['MODELO'] ?? '');
+        if (longitudTexto($brand) > 30 || longitudTexto($model) > 30) responder(422, ['error' => 'La marca y el modelo admiten máximo 30 caracteres.']);
         $categoryId = $current['ID_CATEGORIA'];
-        if ($category !== '') {
-            $categoryQuery = $pdo->prepare('SELECT ID_CATEGORIA FROM CATEGORIA WHERE NOMBRE_CATEGORIA = ? LIMIT 1');
-            $categoryQuery->execute([$category]);
-            $categoryId = $categoryQuery->fetchColumn() ?: null;
-            if (!$categoryId) responder(422, ['error' => 'La categoría seleccionada no existe en la base de datos.']);
+        if (array_key_exists('categoria', $input)) {
+            $category = trim((string)$input['categoria']);
+            if (longitudTexto($category) > 40) responder(422, ['error' => 'La categoría seleccionada no es válida.']);
+            if ($category !== '') {
+                $categoryQuery = $pdo->prepare('SELECT ID_CATEGORIA FROM CATEGORIA WHERE NOMBRE_CATEGORIA = ? LIMIT 1');
+                $categoryQuery->execute([$category]);
+                $categoryId = $categoryQuery->fetchColumn() ?: null;
+                if (!$categoryId) responder(422, ['error' => 'La categoría seleccionada no existe en la base de datos.']);
+            }
         }
+        $cost = array_key_exists('costo', $input) ? montoValido($input['costo']) : (float)$current['COSTO'];
+        $price = array_key_exists('precio', $input) ? montoValido($input['precio']) : (float)$current['PRECIO_VENTA'];
+        $stock = array_key_exists('stock', $input) ? enteroEnRango($input['stock'], 0, 1000000000) : (int)$current['STOCK'];
+        $stockMin = array_key_exists('stockMin', $input) ? enteroEnRango($input['stockMin'], 0, 1000000000) : (int)$current['STOCK_MINIMO'];
+        if ($cost === null || $price === null || $stock === null || $stockMin === null) {
+            responder(422, ['error' => 'Revisa el costo, el precio, el stock y el stock mínimo.']);
+        }
+        $providerProvided = array_key_exists('proveedorId', $input);
+        $providerId = 0;
+        if ($providerProvided) {
+            $providerId = resolverProveedorProducto($pdo, $input['proveedorId']);
+            if ($providerId === null) responder(422, ['error' => 'El proveedor seleccionado no existe.']);
+        }
+        $disponible = array_key_exists('disponible', $input) ? ((int)!empty($input['disponible'])) : (int)$current['DISPONIBLE'];
         $pdo->beginTransaction();
         try {
             $pdo->prepare('UPDATE PRODUCTO SET ID_CATEGORIA = ?, NOMBRE_PRODUCTO = ?, DESCRIPCION_PRODUCTO = ?, MARCA = ?, MODELO = ?, COSTO = ?, PRECIO_VENTA = ?, STOCK = ?, STOCK_MINIMO = ?, DISPONIBLE = ? WHERE ID_PRODUCTO = ?')->execute([
                 $categoryId,
-                $name !== '' ? $name : $current['NOMBRE_PRODUCTO'],
-                array_key_exists('caracteristicas', $input) ? trim((string)$input['caracteristicas']) : $current['DESCRIPCION_PRODUCTO'],
-                array_key_exists('marca', $input) ? (trim((string)$input['marca']) ?: null) : $current['MARCA'],
-                array_key_exists('modelo', $input) ? (trim((string)$input['modelo']) ?: null) : $current['MODELO'],
-                max(0, (float)($input['costo'] ?? $current['COSTO'])),
-                max(0, (float)($input['precio'] ?? $current['PRECIO_VENTA'])),
-                max(0, (int)($input['stock'] ?? $current['STOCK'])),
-                max(0, (int)($input['stockMin'] ?? $current['STOCK_MINIMO'])),
-                array_key_exists('disponible', $input) ? ((int)!empty($input['disponible'])) : (int)$current['DISPONIBLE'],
+                $name,
+                $features,
+                $brand ?: null,
+                $model ?: null,
+                $cost,
+                $price,
+                $stock,
+                $stockMin,
+                $disponible,
                 $id,
             ]);
-            if (array_key_exists('proveedorId', $input)) {
+            if ($providerProvided) {
                 $pdo->prepare('DELETE FROM PRODUCTO_PROVEEDOR WHERE ID_PRODUCTO = ?')->execute([$id]);
-                $providerId = (int)$input['proveedorId'];
-                if ($providerId > 0) $pdo->prepare('INSERT INTO PRODUCTO_PROVEEDOR (ID_PRODUCTO, ID_PROVEEDOR, COSTO_ACORDADO) VALUES (?, ?, ?)')->execute([$id, $providerId, max(0, (float)($input['costo'] ?? $current['COSTO']))]);
+                if ($providerId > 0) $pdo->prepare('INSERT INTO PRODUCTO_PROVEEDOR (ID_PRODUCTO, ID_PROVEEDOR, COSTO_ACORDADO) VALUES (?, ?, ?)')->execute([$id, $providerId, $cost]);
             }
             $pdo->commit();
         } catch (Throwable $e) {
@@ -782,7 +1277,8 @@ try {
              LEFT JOIN V_PEDIDOS_TOTALES vt ON vt.ID_PEDIDO = p.ID_PEDIDO
              ORDER BY p.ID_PEDIDO DESC"
         )->fetchAll();
-        responder(200, ['pedidos' => agregarDetallePedidos($pdo, array_map('mapPedido', $rows))]);
+        $pedidos = agregarDetallePedidos($pdo, array_map('mapPedido', $rows));
+        responder(200, ['pedidos' => agregarPagoPedidos($pdo, $pedidos)]);
     }
 
     if ($method === 'GET' && $route === 'mis-pedidos') {
@@ -803,7 +1299,8 @@ try {
              ORDER BY p.ID_PEDIDO DESC"
         );
         $stmt->execute([$clienteId]);
-        responder(200, ['pedidos' => agregarDetallePedidos($pdo, array_map('mapPedido', $stmt->fetchAll()))]);
+        $pedidos = agregarDetallePedidos($pdo, array_map('mapPedido', $stmt->fetchAll()));
+        responder(200, ['pedidos' => agregarPagoPedidos($pdo, $pedidos)]);
     }
 
     if ($method === 'POST' && $route === 'pedidos') {
@@ -822,8 +1319,8 @@ try {
         $phone = trim((string)($input['telefono'] ?? ''));
         $address = trim((string)($input['direccion'] ?? ''));
         $obs = trim((string)($input['observaciones'] ?? ''));
-        if ($name === '' || strlen($name) > 80 || !filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($email) > 100 || !is_array($items) || count($items) === 0) {
-            responder(422, ['error' => 'Faltan los datos del cliente o los productos.']);
+        if ($name === '' || strlen($name) > 80 || !filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($email) > 100 || !is_array($items) || count($items) === 0 || count($items) > 100) {
+            responder(422, ['error' => 'Revisa los datos del cliente y agrega entre 1 y 100 productos al pedido.']);
         }
         if (strlen($phone) > 20 || strlen($address) > 500 || strlen($obs) > 1000) {
             responder(422, ['error' => 'Revisa la longitud del teléfono, la dirección o las observaciones.']);
@@ -834,6 +1331,16 @@ try {
         $fechaEntrega = trim((string)($input['fechaEntrega'] ?? ''));
         if ($fechaEntrega !== '' && !fechaISOValida($fechaEntrega)) {
             responder(422, ['error' => 'La fecha de entrega no es válida.']);
+        }
+        $methodName = trim((string)($input['metodoPago'] ?? ''));
+        if ($methodName === '' || longitudTexto($methodName) > 40) {
+            responder(422, ['error' => 'Selecciona un método de pago válido.']);
+        }
+        $findMethod = $pdo->prepare('SELECT ID_METODO_PAGO FROM METODOS_PAGO WHERE METODO = ? LIMIT 1');
+        $findMethod->execute([$methodName]);
+        $paymentMethodId = $findMethod->fetchColumn();
+        if (!$paymentMethodId) {
+            responder(422, ['error' => 'El método de pago seleccionado no está registrado.']);
         }
 
         $pdo->beginTransaction();
@@ -862,16 +1369,12 @@ try {
                 }
             }
 
-            $methodName = trim((string)($input['metodoPago'] ?? ''));
-            $findMethod = $pdo->prepare('SELECT ID_METODO_PAGO FROM METODOS_PAGO WHERE METODO = ? LIMIT 1');
-            $findMethod->execute([$methodName]);
-            $paymentMethodId = $findMethod->fetchColumn() ?: null;
-            $createOrder = $pdo->prepare("INSERT INTO PEDIDOS (ID_CLIENTE, ID_METODO_PAGO, ESTADO_PEDIDO, DIRECCION_ENVIO, FECHA_ENTREGA, OBSERVACIONES) VALUES (?, ?, 'PENDIENTE', ?, ?, ?)");
-            $createOrder->execute([$clientId, $paymentMethodId, $address ?: null, $fechaEntrega ?: null, $obs ?: null]);
+            $createOrder = $pdo->prepare("INSERT INTO PEDIDOS (ID_CLIENTE, ID_METODO_PAGO, ESTADO_PEDIDO, STOCK_DESCONTADO, DIRECCION_ENVIO, FECHA_ENTREGA, OBSERVACIONES) VALUES (?, ?, 'PENDIENTE', 0, ?, ?, ?)");
+            $createOrder->execute([$clientId, (int)$paymentMethodId, $address ?: null, $fechaEntrega ?: null, $obs ?: null]);
             $orderId = (int)$pdo->lastInsertId();
+            // El stock solo se valida aquí; se descuenta al confirmar o facturar el pedido.
             $getProduct = $pdo->prepare('SELECT NOMBRE_PRODUCTO, PRECIO_VENTA, STOCK FROM PRODUCTO WHERE ID_PRODUCTO = ? AND DISPONIBLE = 1 FOR UPDATE');
             $createDetail = $pdo->prepare('INSERT INTO DETALLE_PEDIDO (ID_PEDIDO, ID_PRODUCTO, CANTIDAD, PRECIO_UNITARIO) VALUES (?, ?, ?, ?)');
-            $updateStock = $pdo->prepare('UPDATE PRODUCTO SET STOCK = STOCK - ? WHERE ID_PRODUCTO = ?');
             $subtotal = 0.0;
             $vistos = [];
             $pedidoItems = [];
@@ -893,7 +1396,6 @@ try {
                 }
                 $price = (float)$product['PRECIO_VENTA'];
                 $createDetail->execute([$orderId, $productId, $quantity, $price]);
-                $updateStock->execute([$quantity, $productId]);
                 $subtotal += $price * $quantity;
                 $pedidoItems[] = [
                     'id' => $productId, 'nombre' => $product['NOMBRE_PRODUCTO'], 'cantidad' => $quantity,
@@ -915,7 +1417,7 @@ try {
             'metodoPago' => $methodName, 'fechaEntrega' => $fechaEntrega ?: date('Y-m-d'),
             'observaciones' => $obs, 'subtotal' => round($subtotal, 2),
             'iva' => round($subtotal * .16, 2), 'total' => round($subtotal * 1.16, 2), 'facturado' => false,
-            'facturaId' => '', 'estado' => 'PENDIENTE', 'items' => $pedidoItems,
+            'facturaId' => '', 'estado' => 'PENDIENTE', 'pagoEstado' => '', 'pagoProveedor' => '', 'pagoFecha' => '', 'items' => $pedidoItems,
         ]]);
     }
 
@@ -935,9 +1437,10 @@ try {
         if (!$pedidoId || !in_array($estado, $permitidos, true)) {
             responder(422, ['error' => 'Pedido o estado no válido.']);
         }
+        $sesionesPagoACancelar = [];
         $pdo->beginTransaction();
         try {
-            $stmt = $pdo->prepare('SELECT ID_PEDIDO, ESTADO_PEDIDO FROM PEDIDOS WHERE ID_PEDIDO = ? LIMIT 1 FOR UPDATE');
+            $stmt = $pdo->prepare('SELECT ID_PEDIDO, ESTADO_PEDIDO, STOCK_DESCONTADO FROM PEDIDOS WHERE ID_PEDIDO = ? LIMIT 1 FOR UPDATE');
             $stmt->execute([$pedidoId]);
             $pedido = $stmt->fetch();
             if (!$pedido) { $pdo->rollBack(); responder(404, ['error' => 'El pedido no existe.']); }
@@ -958,12 +1461,13 @@ try {
                         $pdo->rollBack();
                         responder(409, ['error' => 'Cancela primero la factura activa ' . $folioActivo . ' antes de cancelar el pedido.']);
                     }
-                    $detalles = $pdo->prepare('SELECT ID_PRODUCTO, CANTIDAD FROM DETALLE_PEDIDO WHERE ID_PEDIDO = ? FOR UPDATE');
-                    $detalles->execute([$pedidoId]);
-                    $reponerStock = $pdo->prepare('UPDATE PRODUCTO SET STOCK = STOCK + ? WHERE ID_PRODUCTO = ?');
-                    foreach ($detalles->fetchAll() as $detalle) {
-                        $reponerStock->execute([(int)$detalle['CANTIDAD'], $detalle['ID_PRODUCTO']]);
-                    }
+                    $pagosPendientes = $pdo->prepare("SELECT ID_SESION FROM PAGOS WHERE ID_PEDIDO = ? AND ESTADO = 'PENDIENTE' FOR UPDATE");
+                    $pagosPendientes->execute([$pedidoId]);
+                    $sesionesPagoACancelar = array_values(array_filter($pagosPendientes->fetchAll(PDO::FETCH_COLUMN)));
+                    $pdo->prepare("UPDATE PAGOS SET ESTADO = 'CANCELADO', DETALLE = 'Pedido cancelado por administrador.' WHERE ID_PEDIDO = ? AND ESTADO = 'PENDIENTE'")->execute([$pedidoId]);
+                    reponerStockPedido($pdo, $pedidoId);
+                } elseif ($estado === 'CONFIRMADO') {
+                    descontarStockPedido($pdo, $pedidoId);
                 }
                 $pdo->prepare(
                     "UPDATE PEDIDOS
@@ -975,12 +1479,253 @@ try {
             $pdo->commit();
         } catch (Throwable $e) {
             if ($pdo->inTransaction()) $pdo->rollBack();
+            if ($e instanceof DomainException) responder(409, ['error' => $e->getMessage()]);
             throw $e;
+        }
+        if ($sesionesPagoACancelar) {
+            $stripe = stripeConfig($config);
+            if ($stripe) {
+                foreach ($sesionesPagoACancelar as $sesionPago) {
+                    try {
+                        stripeSolicitud($stripe, 'POST', '/v1/checkout/sessions/' . rawurlencode((string)$sesionPago) . '/expire');
+                    } catch (Throwable $e) {
+                        error_log('[Capri API] No se pudo expirar la sesión Stripe ' . $sesionPago . ': ' . $e->getMessage());
+                    }
+                }
+            }
         }
         $row = obtenerPedidoPorId($pdo, $pedidoId);
         if (!$row) responder(404, ['error' => 'El pedido no existe.']);
-        $pedidoActualizado = agregarDetallePedidos($pdo, [mapPedido($row)])[0];
+        $pedidoActualizado = agregarPagoPedidos($pdo, agregarDetallePedidos($pdo, [mapPedido($row)]))[0];
         responder(200, ['pedido' => $pedidoActualizado]);
+    }
+
+    // ---------- PAGOS EN LÍNEA (STRIPE CHECKOUT) ----------
+    if ($method === 'GET' && $route === 'pagos/estado') {
+        $sesionId = trim((string)($_GET['sesion'] ?? ''));
+        $pedidoParam = trim((string)($_GET['pedido'] ?? ''));
+        $verificar = ($_GET['verificar'] ?? '') === '1';
+        $pagoId = null;
+        $pedidoId = 0;
+        if ($sesionId !== '') {
+            if (!preg_match('/^cs_[A-Za-z0-9_]{5,240}$/', $sesionId)) responder(422, ['error' => 'Sesión de pago no válida.']);
+            $stmt = $pdo->prepare('SELECT * FROM PAGOS WHERE ID_SESION = ? LIMIT 1');
+            $stmt->execute([$sesionId]);
+            $pagoRow = $stmt->fetch();
+            if (!$pagoRow) responder(404, ['error' => 'No se encontró el pago solicitado.']);
+            $pagoId = (int)$pagoRow['ID_PAGO'];
+            $pedidoId = (int)$pagoRow['ID_PEDIDO'];
+        } elseif ($pedidoParam !== '') {
+            $user = usuarioAutenticadoRequerido($pdo);
+            $pedidoId = idDesdeFolio($pedidoParam, 'PED-');
+            if (!$pedidoId) responder(422, ['error' => 'Pedido no válido.']);
+            $pedido = obtenerPedidoPorId($pdo, $pedidoId);
+            if (!$pedido) responder(404, ['error' => 'El pedido no existe.']);
+            if (($user['ROL'] ?? '') !== 'ADMIN' && (int)($user['ID_CLIENTE'] ?? 0) !== (int)$pedido['ID_CLIENTE']) {
+                responder(403, ['error' => 'No puedes consultar el pago de este pedido.']);
+            }
+            $stmt = $pdo->prepare('SELECT * FROM PAGOS WHERE ID_PEDIDO = ? ORDER BY ID_PAGO DESC LIMIT 1');
+            $stmt->execute([$pedidoId]);
+            $pagoRow = $stmt->fetch();
+            if ($pagoRow) {
+                $pagoId = (int)$pagoRow['ID_PAGO'];
+                $sesionId = (string)($pagoRow['ID_SESION'] ?? '');
+            }
+        } else {
+            responder(422, ['error' => 'Indica la sesión o el pedido a consultar.']);
+        }
+        if ($verificar && $pagoId !== null && $sesionId !== ''
+            && !in_array(strtoupper((string)($pagoRow['ESTADO'] ?? '')), ['PAGADO', 'REEMBOLSO_PENDIENTE'], true)) {
+            $stripe = stripeConfig($config);
+            if ($stripe) {
+                try {
+                    $sesionStripe = stripeSolicitud($stripe, 'GET', '/v1/checkout/sessions/' . rawurlencode($sesionId));
+                    aplicarSesionStripe($pdo, $sesionStripe);
+                } catch (Throwable $e) {
+                    error_log('[Capri API] No se pudo verificar la sesión Stripe ' . $sesionId . ': ' . $e->getMessage());
+                }
+            }
+        }
+        $resumen = obtenerResumenPagoPedido($pdo, $pedidoId, $pagoId);
+        if (!$resumen) responder(404, ['error' => 'No se encontró el pago solicitado.']);
+        responder(200, $resumen);
+    }
+
+    if ($method === 'POST' && $route === 'pagos/stripe/checkout') {
+        $input = obtenerJson();
+        $pedidoId = idDesdeFolio((string)($input['pedidoId'] ?? ''), 'PED-');
+        if (!$pedidoId) responder(422, ['error' => 'Pedido no válido para pago en línea.']);
+        $stripe = stripeConfig($config);
+        if (!$stripe) responder(503, ['error' => 'El pago en línea no está disponible por el momento.']);
+        $pedido = obtenerPedidoPorId($pdo, $pedidoId);
+        if (!$pedido) responder(404, ['error' => 'El pedido no existe.']);
+
+        $user = usuarioSesion($pdo);
+        $rol = (string)($user['ROL'] ?? '');
+        if ($rol === 'CLIENTE') {
+            if ((int)($user['ID_CLIENTE'] ?? 0) !== (int)$pedido['ID_CLIENTE']) {
+                responder(403, ['error' => 'No puedes pagar un pedido de otra cuenta.']);
+            }
+        } elseif ($rol !== 'ADMIN') {
+            // Los pedidos de una cuenta registrada solo los paga su dueño con sesión iniciada.
+            $cuentaPedido = $pdo->prepare('SELECT ID_USUARIO FROM USUARIOS WHERE ID_CLIENTE = ? LIMIT 1');
+            $cuentaPedido->execute([(int)$pedido['ID_CLIENTE']]);
+            if ($cuentaPedido->fetchColumn()) {
+                responder(401, ['error' => 'Este pedido pertenece a una cuenta registrada. Inicia sesión para pagarlo.']);
+            }
+            $correo = strtolower(trim((string)($input['correo'] ?? '')));
+            $correoPedido = strtolower(trim((string)($pedido['CORREO_CLIENTE'] ?? '')));
+            if ($correo === '' || $correoPedido === '' || !hash_equals($correoPedido, $correo)) {
+                responder(403, ['error' => 'El correo no coincide con el registrado en el pedido.']);
+            }
+        }
+        if (!in_array(trim((string)($pedido['METODO'] ?? '')), metodosPagoEnLinea(), true)) {
+            responder(409, ['error' => 'Este pedido no usa un método de pago en línea.']);
+        }
+        if (strtoupper((string)($pedido['ESTADO_PEDIDO'] ?? '')) !== 'PENDIENTE') {
+            responder(409, ['error' => 'El pedido ya no está pendiente de pago.']);
+        }
+        $total = round((float)($pedido['TOTAL'] ?? 0), 2);
+        $montoCentavos = (int)round($total * 100);
+        if ($montoCentavos <= 0) responder(422, ['error' => 'El total del pedido no es válido para pago en línea.']);
+        $moneda = $stripe['moneda'];
+        $folio = folioPedido($pedidoId);
+        $buscarPagado = $pdo->prepare("SELECT ID_PAGO FROM PAGOS WHERE ID_PEDIDO = ? AND ESTADO IN ('PAGADO','REEMBOLSO_PENDIENTE') LIMIT 1");
+        $buscarPagado->execute([$pedidoId]);
+        if ($buscarPagado->fetchColumn()) responder(409, ['error' => 'El pedido ya tiene un pago registrado.']);
+
+        $buscarPendiente = $pdo->prepare("SELECT * FROM PAGOS WHERE ID_PEDIDO = ? AND ESTADO = 'PENDIENTE' ORDER BY ID_PAGO DESC LIMIT 1");
+        $buscarPendiente->execute([$pedidoId]);
+        $pagoPendiente = $buscarPendiente->fetch();
+        if ($pagoPendiente && !empty($pagoPendiente['ID_SESION'])) {
+            $sesionPreviaId = (string)$pagoPendiente['ID_SESION'];
+            try {
+                $sesionPrevia = stripeSolicitud($stripe, 'GET', '/v1/checkout/sessions/' . rawurlencode($sesionPreviaId));
+            } catch (Throwable $e) {
+                error_log('[Capri API] No se pudo consultar la sesión Stripe pendiente ' . $sesionPreviaId . ': ' . $e->getMessage());
+                responder(502, ['error' => 'No se pudo consultar el pago en línea. Inténtalo de nuevo en unos momentos.']);
+            }
+            $estadoSesionPrevia = strtolower((string)($sesionPrevia['status'] ?? ''));
+            $estadoPagoPrevio = strtolower((string)($sesionPrevia['payment_status'] ?? ''));
+            if ($estadoSesionPrevia === 'open' && !empty($sesionPrevia['url'])
+                && !in_array($estadoPagoPrevio, ['paid', 'no_payment_required'], true)
+                && strtolower((string)($sesionPrevia['currency'] ?? '')) === $moneda
+                && isset($sesionPrevia['amount_total']) && (int)$sesionPrevia['amount_total'] === $montoCentavos) {
+                $urlPrevia = (string)$sesionPrevia['url'];
+                if ($urlPrevia !== (string)($pagoPendiente['URL_PAGO'] ?? '')) {
+                    $pdo->prepare('UPDATE PAGOS SET URL_PAGO = ? WHERE ID_PAGO = ?')->execute([$urlPrevia, (int)$pagoPendiente['ID_PAGO']]);
+                    $pagoPendiente['URL_PAGO'] = $urlPrevia;
+                }
+                responder(200, ['pago' => mapPago($pagoPendiente), 'url' => $urlPrevia]);
+            }
+            if ($estadoSesionPrevia === 'open') {
+                try {
+                    stripeSolicitud($stripe, 'POST', '/v1/checkout/sessions/' . rawurlencode($sesionPreviaId) . '/expire');
+                } catch (Throwable $e) {
+                    error_log('[Capri API] No se pudo expirar la sesión Stripe ' . $sesionPreviaId . ': ' . $e->getMessage());
+                }
+            }
+            aplicarSesionStripe($pdo, $sesionPrevia);
+            $buscarPagado->execute([$pedidoId]);
+            if ($buscarPagado->fetchColumn()) responder(409, ['error' => 'El pedido ya tiene un pago registrado.']);
+            $pedido = obtenerPedidoPorId($pdo, $pedidoId);
+            if (!$pedido || strtoupper((string)($pedido['ESTADO_PEDIDO'] ?? '')) !== 'PENDIENTE') {
+                responder(409, ['error' => 'El pedido ya no está pendiente de pago.']);
+            }
+            if ($estadoSesionPrevia === 'complete' && $estadoPagoPrevio !== 'paid') {
+                responder(409, ['error' => 'Ya existe un pago en proceso para este pedido.']);
+            }
+        }
+
+        try {
+            $urlBase = stripeUrlBase($stripe);
+            $parametrosStripe = [
+                'mode' => 'payment',
+                'locale' => 'es',
+                'success_url' => $urlBase . '/pages/carrito.html?pago=exito&pedido=' . rawurlencode($folio) . '&sesion={CHECKOUT_SESSION_ID}',
+                'cancel_url' => $urlBase . '/pages/carrito.html?pago=cancelado&pedido=' . rawurlencode($folio),
+                'client_reference_id' => $folio,
+                'expires_at' => time() + ((int)$stripe['expiracion_minutos']) * 60,
+                'line_items[0][quantity]' => 1,
+                'line_items[0][price_data][currency]' => $moneda,
+                'line_items[0][price_data][unit_amount]' => $montoCentavos,
+                'line_items[0][price_data][product_data][name]' => 'Pedido ' . $folio . ' · Capri',
+                'line_items[0][price_data][product_data][description]' => 'Refacciones Capri. Precio con IVA incluido.',
+                'metadata[pedido]' => $folio,
+                'metadata[pedido_id]' => (string)$pedidoId,
+                'payment_intent_data[metadata][pedido]' => $folio,
+                'payment_intent_data[metadata][pedido_id]' => (string)$pedidoId,
+            ];
+            $correoPedido = trim((string)($pedido['CORREO_CLIENTE'] ?? ''));
+            if (filter_var($correoPedido, FILTER_VALIDATE_EMAIL)) $parametrosStripe['customer_email'] = $correoPedido;
+            $sesionCreada = stripeSolicitud($stripe, 'POST', '/v1/checkout/sessions', $parametrosStripe, 'capri-' . $folio . '-' . bin2hex(random_bytes(8)));
+        } catch (Throwable $e) {
+            error_log('[Capri API] No se pudo crear la sesión Stripe para ' . $folio . ': ' . $e->getMessage());
+            responder(502, ['error' => 'No se pudo iniciar el pago en línea. Inténtalo de nuevo en unos momentos.']);
+        }
+        $sesionId = trim((string)($sesionCreada['id'] ?? ''));
+        $urlStripe = trim((string)($sesionCreada['url'] ?? ''));
+        if (!preg_match('/^cs_[A-Za-z0-9_]+$/', $sesionId) || !preg_match('#^https://#i', $urlStripe)) {
+            error_log('[Capri API] Respuesta inesperada de Stripe al crear la sesión del pedido ' . $folio . '.');
+            responder(502, ['error' => 'No se pudo iniciar el pago en línea. Inténtalo de nuevo en unos momentos.']);
+        }
+
+        $nuevoPagoId = 0;
+        $pdo->beginTransaction();
+        try {
+            $lockPedido = $pdo->prepare('SELECT ID_PEDIDO, ESTADO_PEDIDO FROM PEDIDOS WHERE ID_PEDIDO = ? LIMIT 1 FOR UPDATE');
+            $lockPedido->execute([$pedidoId]);
+            $pedidoLock = $lockPedido->fetch();
+            $puedeGuardar = $pedidoLock && strtoupper((string)$pedidoLock['ESTADO_PEDIDO']) === 'PENDIENTE';
+            if ($puedeGuardar) {
+                $pagosLock = $pdo->prepare("SELECT * FROM PAGOS WHERE ID_PEDIDO = ? AND ESTADO IN ('PENDIENTE','PAGADO','REEMBOLSO_PENDIENTE') ORDER BY ID_PAGO DESC FOR UPDATE");
+                $pagosLock->execute([$pedidoId]);
+                foreach ($pagosLock->fetchAll() as $abierto) {
+                    if (in_array(strtoupper((string)$abierto['ESTADO']), ['PAGADO', 'REEMBOLSO_PENDIENTE'], true)) {
+                        $puedeGuardar = false;
+                        break;
+                    }
+                    if (!empty($abierto['ID_SESION']) && (string)$abierto['ID_SESION'] !== $sesionId) {
+                        // Otro intento simultáneo ya generó una sesión pendiente: se reutiliza y se descarta la nueva.
+                        $pdo->rollBack();
+                        try {
+                            stripeSolicitud($stripe, 'POST', '/v1/checkout/sessions/' . rawurlencode($sesionId) . '/expire');
+                        } catch (Throwable $e) {
+                            error_log('[Capri API] No se pudo expirar la sesión Stripe duplicada ' . $sesionId . ': ' . $e->getMessage());
+                        }
+                        if (!empty($abierto['URL_PAGO'])) {
+                            responder(200, ['pago' => mapPago($abierto), 'url' => (string)$abierto['URL_PAGO']]);
+                        }
+                        responder(409, ['error' => 'Ya existe otro intento de pago en curso para este pedido.']);
+                    }
+                }
+            }
+            if (!$puedeGuardar) {
+                $pdo->rollBack();
+                try {
+                    stripeSolicitud($stripe, 'POST', '/v1/checkout/sessions/' . rawurlencode($sesionId) . '/expire');
+                } catch (Throwable $e) {
+                    error_log('[Capri API] No se pudo expirar la sesión Stripe ' . $sesionId . ': ' . $e->getMessage());
+                }
+                responder(409, ['error' => 'El pedido ya no está pendiente de pago.']);
+            }
+            $pdo->prepare("UPDATE PAGOS SET ESTADO = 'CANCELADO', DETALLE = 'Reemplazado por un nuevo intento de pago.' WHERE ID_PEDIDO = ? AND ESTADO = 'PENDIENTE'")->execute([$pedidoId]);
+            $pdo->prepare("INSERT INTO PAGOS (ID_PEDIDO, PROVEEDOR, ID_SESION, ESTADO, MONTO, MONEDA, URL_PAGO) VALUES (?, 'STRIPE', ?, 'PENDIENTE', ?, ?, ?)")
+                ->execute([$pedidoId, $sesionId, $total, strtoupper($moneda), $urlStripe]);
+            $nuevoPagoId = (int)$pdo->lastInsertId();
+            $pdo->commit();
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            error_log('[Capri API] No se pudo guardar el pago Stripe del pedido ' . $folio . ': ' . $e->getMessage());
+            try {
+                stripeSolicitud($stripe, 'POST', '/v1/checkout/sessions/' . rawurlencode($sesionId) . '/expire');
+            } catch (Throwable $e2) {
+                error_log('[Capri API] No se pudo expirar la sesión Stripe ' . $sesionId . ': ' . $e2->getMessage());
+            }
+            throw $e;
+        }
+        $resumen = obtenerResumenPagoPedido($pdo, $pedidoId, $nuevoPagoId);
+        responder(201, ['pago' => $resumen['pago'] ?? null, 'url' => $urlStripe]);
     }
     // ---------- FACTURAS ----------
     if ($method === 'GET' && $route === 'facturas') {
@@ -1058,9 +1803,10 @@ try {
         $pdo->beginTransaction();
         try {
             // Bloquea el pedido para serializar la emisión y cancelación de facturas del mismo pedido.
-            $lockPedido = $pdo->prepare('SELECT ID_PEDIDO FROM PEDIDOS WHERE ID_PEDIDO = ? LIMIT 1 FOR UPDATE');
+            $lockPedido = $pdo->prepare('SELECT ID_PEDIDO, STOCK_DESCONTADO FROM PEDIDOS WHERE ID_PEDIDO = ? LIMIT 1 FOR UPDATE');
             $lockPedido->execute([$pedidoId]);
-            if (!$lockPedido->fetch()) { $pdo->rollBack(); responder(404, ['error' => 'El pedido no existe.']); }
+            $pedidoBloqueado = $lockPedido->fetch();
+            if (!$pedidoBloqueado) { $pdo->rollBack(); responder(404, ['error' => 'El pedido no existe.']); }
             $pedido = obtenerPedidoPorId($pdo, $pedidoId);
             if (!$pedido) { $pdo->rollBack(); responder(404, ['error' => 'El pedido no existe.']); }
             if (($user['ROL'] ?? '') !== 'ADMIN') {
@@ -1075,6 +1821,11 @@ try {
             $exists = $pdo->prepare("SELECT ID_FACTURA FROM FACTURA WHERE ID_PEDIDO = ? AND ESTADO_FACTURA <> 'CANCELADA' LIMIT 1 FOR UPDATE");
             $exists->execute([$pedidoId]);
             if ($exists->fetch()) { $pdo->rollBack(); responder(409, ['error' => 'Ese pedido ya fue facturado.']); }
+
+            // Un pedido pendiente puede facturarse directamente; ahí se descuenta su stock una sola vez.
+            if ((int)$pedidoBloqueado['STOCK_DESCONTADO'] === 0) {
+                descontarStockPedido($pdo, $pedidoId);
+            }
 
             $dfStmt = $pdo->prepare('SELECT ID_DATOS_FISCALES FROM DATOS_FISCALES WHERE RFC = ? AND RAZON_SOCIAL = ? AND REGIMEN_FISCAL = ? AND CP = ? LIMIT 1');
             $dfStmt->execute([$rfc, $razon, $regimen, $cp]);
@@ -1113,6 +1864,9 @@ try {
             $pdo->commit();
         } catch (Throwable $e) {
             if ($pdo->inTransaction()) $pdo->rollBack();
+            if ($e instanceof DomainException) {
+                responder(409, ['error' => $e->getMessage()]);
+            }
             if ($e instanceof PDOException && str_contains($e->getMessage(), '1062')) {
                 responder(409, ['error' => 'Ese pedido ya fue facturado.']);
             }

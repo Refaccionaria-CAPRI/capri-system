@@ -57,6 +57,10 @@ let csrfToken = null;
 let operacionPedidoEnCurso = false;
 let operacionFacturaEnCurso = false;
 let operacionOCEnCurso = false;
+let pagoEnLinea = { habilitado: false, proveedor: '', metodos: [] };
+let operacionPagoEnCurso = false;
+let pagoRetorno = { pedidoId: '', correo: '', sesion: '', metodoPago: '', intentos: 0, temporizador: null };
+let ultimoCorreoPedido = '';
 let siguientePartidaOC = 0;
 const MAX_PARTIDAS_OC = 100;
 let focoAnteriorLogin = null;
@@ -81,6 +85,33 @@ const ETIQUETAS_ACCION_PEDIDO = {
   ENTREGADO: 'Marcar entregado',
   CANCELADO: 'Cancelar pedido'
 };
+const ETIQUETAS_ESTADO_PAGO = {
+  PENDIENTE: 'Pago pendiente',
+  PAGADO: 'Pagado',
+  FALLIDO: 'Pago fallido',
+  EXPIRADO: 'Pago expirado',
+  CANCELADO: 'Pago cancelado',
+  REEMBOLSO_PENDIENTE: 'Reembolso pendiente'
+};
+const CLASES_ESTADO_PAGO = {
+  PENDIENTE: 'pill-warn',
+  PAGADO: 'pill-ok',
+  FALLIDO: 'pill-red',
+  EXPIRADO: 'pill-red',
+  CANCELADO: 'pill-red',
+  REEMBOLSO_PENDIENTE: 'pill-red'
+};
+function etiquetaEstadoPago(estado) {
+  return ETIQUETAS_ESTADO_PAGO[String(estado || '').toUpperCase()] || 'Sin pago en línea';
+}
+function claseEstadoPago(estado) {
+  return CLASES_ESTADO_PAGO[String(estado || '').toUpperCase()] || 'pill-warn';
+}
+function esMetodoPagoEnLinea(metodo) {
+  const buscado = String(metodo || '').trim().toLowerCase();
+  return Boolean(pagoEnLinea.habilitado) && buscado !== ''
+    && pagoEnLinea.metodos.some(m => String(m || '').trim().toLowerCase() === buscado);
+}
 const FOTO_PERFIL_DEFAULT = 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"%3E%3Crect width="96" height="96" rx="48" fill="%233f3f46"/%3E%3Ccircle cx="48" cy="35" r="17" fill="%23a1a1aa"/%3E%3Cpath d="M16 88c2-20 14-30 32-30s30 10 32 30" fill="%23a1a1aa"/%3E%3C/svg%3E';
 const API_URL = window.location.pathname.split('/').includes('pages') ? '../api/index.php' : 'api/index.php';
 const indiceImagenProducto = {};
@@ -674,6 +705,11 @@ async function cargarDatosMariaDB() {
   DB.proveedores = catalogos.proveedores?.length ? catalogos.proveedores : (inventario.proveedores || DB.proveedores);
   DB.productos = inventario.productos || DB.productos;
   DB.facturas = [];
+  pagoEnLinea = {
+    habilitado: Boolean(catalogos.pagoEnLinea?.habilitado),
+    proveedor: catalogos.pagoEnLinea?.proveedor || '',
+    metodos: Array.isArray(catalogos.pagoEnLinea?.metodos) ? catalogos.pagoEnLinea.metodos : []
+  };
   apiConectada = true;
   await cargarContenidoIndex();
   const avisoLogin = document.getElementById('login-hint');
@@ -1002,16 +1038,23 @@ async function renderMisPedidos() {
     contenedor.innerHTML = DB.pedidos.map(pedido => {
       const estado = String(pedido.estado || 'PENDIENTE').toUpperCase();
       const claseEstado = estado === 'CANCELADO' ? 'pill-red' : (estado === 'ENTREGADO' || estado === 'FACTURADO' ? 'pill-ok' : 'pill-warn');
+      const pagoEstado = String(pedido.pagoEstado || '').toUpperCase();
+      const pillPago = pagoEstado
+        ? ` · <strong>Pago:</strong> <span class="pill ${claseEstadoPago(pagoEstado)}">${escaparHTML(etiquetaEstadoPago(pagoEstado))}</span>`
+        : '';
+      const puedePagar = estado === 'PENDIENTE' && apiConectada && esMetodoPagoEnLinea(pedido.metodoPago)
+        && !['PAGADO', 'REEMBOLSO_PENDIENTE'].includes(pagoEstado);
       const partidas = Array.isArray(pedido.items) ? pedido.items : [];
       const detalle = partidas.length
         ? `<details class="order-lines"><summary>Ver ${partidas.length} ${partidas.length === 1 ? 'partida' : 'partidas'}</summary><ul>${partidas.map(item => `<li>${escaparHTML(item.nombre || item.id)} × ${Number(item.cantidad || 0)} · ${formatearMonedaFactura(item.importe)}</li>`).join('')}</ul></details>`
         : '<span>Sin partidas</span>';
       return `<article class="invoice-result-card">
         <div class="invoice-result-heading"><strong>${escaparHTML(pedido.id)}</strong><span>${escaparHTML(pedido.fecha)}</span></div>
-        <p><strong>Estado:</strong> <span class="pill ${claseEstado}">${escaparHTML(ETIQUETAS_ESTADO_PEDIDO[estado] || estado)}</span></p>
+        <p><strong>Estado:</strong> <span class="pill ${claseEstado}">${escaparHTML(ETIQUETAS_ESTADO_PEDIDO[estado] || estado)}</span>${pillPago}</p>
         <p><strong>Entrega:</strong> ${escaparHTML(pedido.fechaEntrega || 'Por confirmar')} · <strong>Pago:</strong> ${escaparHTML(pedido.metodoPago || 'Por confirmar')}</p>
         ${detalle}
         <p><strong>Total:</strong> ${formatearMonedaFactura(pedido.total)}</p>
+        ${puedePagar ? `<p><button class="btn btn-primary btn-sm" type="button" onclick="pagarPedidoDesdeMisPedidos('${escaparHTML(pedido.id)}', this)">Pagar con tarjeta</button></p>` : ''}
       </article>`;
     }).join('');
   } catch (error) {
@@ -1471,20 +1514,9 @@ function irAdmin(winId) {
 }
 
 function actualizarAlmacenAdmin() {
-  const vistas = [
-    { tabla: document.getElementById('tabla-pedidos-almacen'), original: document.getElementById('tabla-pedidos'), render: renderTablaPedidos },
-    { tabla: document.getElementById('tabla-facturas-almacen'), original: document.getElementById('tabla-facturas'), render: renderTablaFacturas },
-    { tabla: document.getElementById('tabla-oc-almacen'), original: document.getElementById('tabla-oc'), render: renderTablaOC },
-  ];
-  vistas.forEach(({ tabla, original, render }) => {
-    if (!tabla || !original) return;
-    const idOriginal = original.id;
-    const idAlmacen = tabla.id;
-    original.id = idAlmacen;
-    render();
-    tabla.innerHTML = original.innerHTML;
-    original.id = idOriginal;
-  });
+  renderTablaPedidos('tabla-pedidos-almacen');
+  renderTablaFacturas(DB.facturas, 'No hay facturas registradas.', 'tabla-facturas-almacen');
+  renderTablaOC('tabla-oc-almacen');
 }
 
 // ===================== CATÁLOGO =====================
@@ -1577,8 +1609,8 @@ function renderTablaInventario() {
     </tbody>`;
 }
 
-function renderTablaPedidos() {
-  const tabla = document.getElementById('tabla-pedidos');
+function renderTablaPedidos(tablaId = 'tabla-pedidos') {
+  const tabla = document.getElementById(tablaId);
   if (!tabla) return;
   const encabezado = `<thead><tr>
     <th>Pedido</th><th>Fecha</th><th>Cliente y contacto</th><th>Detalle de partidas</th>
@@ -1611,6 +1643,10 @@ function renderTablaPedidos() {
     const avisoFactura = estado === 'FACTURADO' && pedido.facturado
       ? `<br><small>Cancela primero la factura ${escaparHTML(pedido.facturaId || '')} para cancelar este pedido.</small>`
       : '';
+    const pagoEstado = String(pedido.pagoEstado || '').toUpperCase();
+    const pagoBadge = pagoEstado
+      ? `<br><span class="pill ${claseEstadoPago(pagoEstado)}" title="${escaparHTML(pedido.pagoProveedor || 'Pago en línea')}${pedido.pagoFecha ? ' · ' + escaparHTML(pedido.pagoFecha) : ''}">${escaparHTML(etiquetaEstadoPago(pagoEstado))}</span>`
+      : '';
     const contacto = [pedido.correo, pedido.telefono, pedido.rfc].filter(Boolean).map(escaparHTML).join('<br>') || '—';
     return `<tr>
       <td><strong>${escaparHTML(pedido.id)}</strong><br><small>${escaparHTML(pedido.fechaEntrega || 'Entrega por confirmar')}</small></td>
@@ -1620,7 +1656,7 @@ function renderTablaPedidos() {
       <td>${formatearMonedaFactura(pedido.subtotal)}</td>
       <td>${formatearMonedaFactura(pedido.iva)}</td>
       <td><strong>${formatearMonedaFactura(pedido.total)}</strong></td>
-      <td><span class="pill ${estadoClase}">${escaparHTML(ETIQUETAS_ESTADO_PEDIDO[estado] || estado)}</span><br><small>${escaparHTML(pedido.metodoPago || '')}</small></td>
+      <td><span class="pill ${estadoClase}">${escaparHTML(ETIQUETAS_ESTADO_PEDIDO[estado] || estado)}</span><br><small>${escaparHTML(pedido.metodoPago || '')}</small>${pagoBadge}</td>
       <td>${acciones}${avisoFactura}</td>
     </tr>`;
   }).join('');
@@ -1632,7 +1668,17 @@ async function cambiarEstadoPedido(id, estado, boton) {
     toast('La gestión de pedidos requiere una sesión de administrador y conexión con MariaDB.');
     return;
   }
-  if (estado === 'CANCELADO' && !window.confirm(`¿Cancelar el pedido ${id}? Se repondrán las existencias de sus partidas.`)) return;
+  if (estado === 'CANCELADO') {
+    const pedidoActual = DB.pedidos.find(pedido => pedido.id === id);
+    const pagoEstado = String(pedidoActual?.pagoEstado || '').toUpperCase();
+    let aviso = `¿Cancelar el pedido ${id}? Se repondrán las existencias de sus partidas.`;
+    if (pagoEstado === 'PAGADO' || pagoEstado === 'REEMBOLSO_PENDIENTE') {
+      aviso += ' El pedido tiene un pago en línea registrado; el reembolso debe gestionarse en Stripe.';
+    } else if (pagoEstado === 'PENDIENTE') {
+      aviso += ' También se cancelará el intento de pago en línea pendiente.';
+    }
+    if (!window.confirm(aviso)) return;
+  }
   if (boton) boton.disabled = true;
   try {
     const respuesta = await solicitarAPI('pedidos', { id, estado }, 'PATCH');
@@ -1747,7 +1793,7 @@ function mostrarErrorPedido(mensaje) {
   toast(mensaje);
 }
 
-function renderConfirmacionPedido(pedido) {
+function renderConfirmacionPedido(pedido, pagoError = '') {
   const cont = document.getElementById('pedido-confirmado');
   if (!cont) return;
   const enPages = window.location.pathname.split('/').includes('pages');
@@ -1757,12 +1803,14 @@ function renderConfirmacionPedido(pedido) {
   const filas = items.map(item => `
     <li><span>${escaparHTML(item.nombre || item.id)} × ${Number(item.cantidad || 0)}</span><strong>${formatearMonedaFactura(item.importe)}</strong></li>
   `).join('');
-  const destinoMisPedidos = usuarioActivo?.rol === 'CLIENTE'
-    ? `${indexUrl}?pedidos=1`
-    : `${indexUrl}?login=1`;
+  const esCliente = usuarioActivo?.rol === 'CLIENTE';
+  const destinoMisPedidos = esCliente ? `${indexUrl}?pedidos=1` : `${indexUrl}?login=1`;
+  const requierePagoTarjeta = String(pedido.estado || 'PENDIENTE').toUpperCase() === 'PENDIENTE'
+    && esMetodoPagoEnLinea(pedido.metodoPago);
   cont.innerHTML = `
     <h2>Pedido ${escaparHTML(pedido.id)} registrado</h2>
-    <p>Tu pedido se guardó correctamente. Guárdalo para cualquier aclaración.</p>
+    <p>Tu pedido se guardó correctamente.${requierePagoTarjeta ? ' Aún falta completar el pago con tarjeta.' : ' Guárdalo para cualquier aclaración.'}</p>
+    <div id="pedido-confirmado-error" class="order-error ${pagoError ? '' : 'hidden'}" role="alert">${escaparHTML(pagoError)}</div>
     <div class="order-summary">
       <p><strong>Folio:</strong> ${escaparHTML(pedido.id)} · <strong>Fecha:</strong> ${escaparHTML(pedido.fecha)}</p>
       <p><strong>Entrega estimada:</strong> ${escaparHTML(pedido.fechaEntrega || 'Por confirmar')} · <strong>Pago:</strong> ${escaparHTML(pedido.metodoPago || 'Por confirmar')}</p>
@@ -1774,12 +1822,317 @@ function renderConfirmacionPedido(pedido) {
       </div>
     </div>
     <div class="order-confirm-actions">
-      <a class="btn btn-primary" href="${destinoMisPedidos}">${usuarioActivo?.rol === 'CLIENTE' ? 'Ver mis pedidos' : 'Iniciar sesión para ver mis pedidos'}</a>
+      ${requierePagoTarjeta ? `<button class="btn btn-primary" type="button" onclick="reintentarPagoConfirmacion('${escaparHTML(pedido.id)}', this)">Pagar con tarjeta</button>` : ''}
+      <a class="btn ${requierePagoTarjeta ? 'btn-outline' : 'btn-primary'}" href="${destinoMisPedidos}">${esCliente ? 'Ver mis pedidos' : 'Iniciar sesión para ver mis pedidos'}</a>
       <a class="btn btn-outline" href="${catalogoUrl}">Volver al catálogo</a>
     </div>`;
   cont.classList.remove('hidden');
   document.getElementById('win-cli-carrito')?.classList.add('hidden');
+  document.getElementById('pago-retorno')?.classList.add('hidden');
   cont.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+// ===================== PAGOS EN LÍNEA (STRIPE CHECKOUT) =====================
+const CLAVE_PAGO_PENDIENTE = 'capri-pago-pendiente';
+
+function actualizarAvisoPago() {
+  const select = document.getElementById('cli-metodo-pago');
+  const aviso = document.getElementById('aviso-pago-seguro');
+  const boton = document.getElementById('checkout-form')?.querySelector('button[type="submit"]');
+  const enLinea = Boolean(select && esMetodoPagoEnLinea(select.value));
+  if (aviso) {
+    aviso.classList.toggle('hidden', !enLinea);
+    if (enLinea) {
+      aviso.innerHTML = '<strong>Pago seguro con Stripe Checkout.</strong> Al confirmar el pedido te redirigiremos a Stripe para pagar con tarjeta. Las existencias se descuentan cuando Stripe confirma el pago.';
+    }
+  }
+  if (boton && !operacionPedidoEnCurso) {
+    boton.textContent = enLinea ? 'Continuar al pago seguro' : 'Confirmar Pedido y Guardar en Almacén';
+  }
+}
+
+function guardarPagoPendiente(datos) {
+  try {
+    sessionStorage.setItem(CLAVE_PAGO_PENDIENTE, JSON.stringify(datos));
+  } catch (_) { /* El almacenamiento de sesión puede estar deshabilitado. */ }
+}
+
+function leerPagoPendiente() {
+  try {
+    const datos = JSON.parse(sessionStorage.getItem(CLAVE_PAGO_PENDIENTE) || 'null');
+    if (!datos || typeof datos !== 'object') return null;
+    return {
+      pedido: String(datos.pedido || '').toUpperCase(),
+      correo: String(datos.correo || ''),
+      fecha: Number(datos.fecha || 0)
+    };
+  } catch (_) {
+    return null;
+  }
+}
+
+function limpiarPagoPendiente() {
+  try { sessionStorage.removeItem(CLAVE_PAGO_PENDIENTE); } catch (_) { /* Sin almacenamiento. */ }
+}
+
+async function iniciarCheckoutStripe(pedidoId, correo, boton) {
+  if (operacionPagoEnCurso) throw new Error('Ya hay un pago en curso. Espera a que termine.');
+  operacionPagoEnCurso = true;
+  const textoOriginal = boton?.textContent || '';
+  if (boton) { boton.disabled = true; boton.textContent = 'Conectando con Stripe...'; }
+  try {
+    const datos = { pedidoId };
+    if (correo) datos.correo = correo;
+    const respuesta = await solicitarAPI('pagos/stripe/checkout', datos, 'POST');
+    if (typeof respuesta?.url !== 'string' || !/^https:\/\//i.test(respuesta.url)) {
+      throw new Error('La API no devolvió una dirección de pago válida.');
+    }
+    guardarPagoPendiente({ pedido: pedidoId, correo: correo || '', fecha: Date.now() });
+    window.location.assign(respuesta.url);
+  } finally {
+    operacionPagoEnCurso = false;
+    if (boton) { boton.disabled = false; boton.textContent = textoOriginal; }
+  }
+}
+
+async function reintentarPagoConfirmacion(pedidoId, boton) {
+  const box = document.getElementById('pedido-confirmado-error');
+  if (box) { box.classList.add('hidden'); box.textContent = ''; }
+  try {
+    await iniciarCheckoutStripe(pedidoId, ultimoCorreoPedido, boton);
+  } catch (error) {
+    const mensaje = `No se pudo iniciar el pago en línea: ${error.message}`;
+    if (box) { box.textContent = mensaje; box.classList.remove('hidden'); }
+    toast(error.message);
+  }
+}
+
+async function pagarPedidoDesdeMisPedidos(pedidoId, boton) {
+  if (!apiConectada) {
+    toast('Sin conexión con MariaDB no es posible iniciar el pago en línea.');
+    return;
+  }
+  try {
+    await iniciarCheckoutStripe(pedidoId, '', boton);
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
+function botonesRetornoPagoHTML(conPrimario = false) {
+  const enPages = window.location.pathname.split('/').includes('pages');
+  const indexUrl = enPages ? '../index.html' : 'index.html';
+  const catalogoUrl = enPages ? 'catalogo.html' : 'pages/catalogo.html';
+  const esCliente = usuarioActivo?.rol === 'CLIENTE';
+  const destino = esCliente ? `${indexUrl}?pedidos=1` : (usuarioActivo ? indexUrl : `${indexUrl}?login=1`);
+  const etiqueta = esCliente ? 'Ver mis pedidos' : (usuarioActivo ? 'Volver al inicio' : 'Iniciar sesión');
+  return `<a class="btn ${conPrimario ? 'btn-primary' : 'btn-outline'}" href="${destino}">${etiqueta}</a>
+    <a class="btn btn-outline" href="${catalogoUrl}">Volver al catálogo</a>`;
+}
+
+function campoCorreoRetornoHTML() {
+  if (usuarioActivo) return '';
+  if (pagoRetorno.correo) {
+    return `<input type="hidden" id="pago-retorno-correo" value="${escaparHTML(pagoRetorno.correo)}">`;
+  }
+  return `<div class="form-group payment-return-email">
+    <label for="pago-retorno-correo">Correo con el que registraste el pedido</label>
+    <input type="email" id="pago-retorno-correo" placeholder="correo@ejemplo.com" autocomplete="email" maxlength="100">
+  </div>`;
+}
+
+function mostrarPanelRetornoPago(html) {
+  const panel = document.getElementById('pago-retorno');
+  if (!panel) return;
+  panel.innerHTML = html;
+  panel.classList.remove('hidden');
+  document.getElementById('win-cli-carrito')?.classList.add('hidden');
+  document.getElementById('pedido-confirmado')?.classList.add('hidden');
+  panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function renderErrorConsultaPago(mensaje, conReintento = false) {
+  const reconsultar = conReintento && pagoRetorno.sesion
+    ? '<button class="btn btn-primary" type="button" onclick="consultarEstadoPagoRetorno(true)">Reintentar consulta</button>'
+    : '';
+  mostrarPanelRetornoPago(`
+    <div class="payment-return-icon payment-return-warn" aria-hidden="true">!</div>
+    <h2>No se pudo verificar el pago</h2>
+    <p>${escaparHTML(mensaje)}</p>
+    <p>Si ya pagaste, no vuelvas a pagar: consulta el estado en Mis pedidos o contacta a Capri con tu folio.</p>
+    <div class="order-confirm-actions">
+      ${reconsultar}
+      ${botonesRetornoPagoHTML(!reconsultar)}
+    </div>`);
+}
+
+function renderPagoCancelado() {
+  const folio = pagoRetorno.pedidoId ? escaparHTML(pagoRetorno.pedidoId) : '';
+  const puedeReintentar = Boolean(pagoRetorno.pedidoId && pagoEnLinea.habilitado);
+  mostrarPanelRetornoPago(`
+    <div class="payment-return-icon payment-return-warn" aria-hidden="true">!</div>
+    <h2>Pago cancelado</h2>
+    <p>No se realizó ningún cargo.${folio ? ` Tu pedido <strong>${folio}</strong> sigue registrado y pendiente de pago.` : ''}</p>
+    ${puedeReintentar ? `<div id="pago-retorno-error" class="order-error hidden" role="alert"></div>${campoCorreoRetornoHTML()}` : ''}
+    <div class="order-confirm-actions">
+      ${puedeReintentar ? '<button class="btn btn-primary" type="button" onclick="reintentarPagoRetorno(this)">Reintentar pago con tarjeta</button>' : ''}
+      ${botonesRetornoPagoHTML(!puedeReintentar)}
+    </div>`);
+}
+
+function renderEstadoPagoRetorno(respuesta) {
+  const pago = respuesta?.pago || null;
+  const pedido = respuesta?.pedido || {};
+  if (pedido.id) {
+    pagoRetorno.pedidoId = String(pedido.id).toUpperCase();
+    if (pedido.metodoPago) pagoRetorno.metodoPago = String(pedido.metodoPago);
+  }
+  if (!pago) {
+    renderErrorConsultaPago('Todavía no hay un pago registrado para esta sesión.', false);
+    return;
+  }
+  const estadoPago = String(pago.estado || '').toUpperCase();
+  const estadoPedido = String(pedido.estado || 'PENDIENTE').toUpperCase();
+  const folio = escaparHTML(pedido.id || pago.pedidoId || pagoRetorno.pedidoId);
+  const monto = formatearMonedaFactura(Number(pago.monto || pedido.total || 0));
+  const detalle = pago.detalle ? `<p class="payment-return-detail">${escaparHTML(pago.detalle)}</p>` : '';
+  const pedidoPendiente = estadoPedido === 'PENDIENTE';
+  const metodoEnLinea = pagoRetorno.metodoPago ? esMetodoPagoEnLinea(pagoRetorno.metodoPago) : pagoEnLinea.habilitado;
+  let icono = '!';
+  let clase = 'payment-return-warn';
+  let titulo = '';
+  let mensaje = '';
+  let extras = '';
+  let acciones = '';
+
+  if (estadoPago === 'PAGADO') {
+    limpiarPagoPendiente();
+    if (pedidoPendiente) {
+      titulo = 'Pago recibido; pedido pendiente de confirmación';
+      mensaje = `Recibimos tu pago de ${monto} para el pedido ${folio}. El pedido sigue pendiente porque no se pudo confirmar automáticamente; el equipo de Capri lo revisará y te contactará.`;
+    } else {
+      icono = '✓';
+      clase = 'payment-return-ok';
+      titulo = '¡Pago confirmado!';
+      mensaje = `Recibimos tu pago de ${monto} para el pedido ${folio}. El pedido quedó como ${escaparHTML(ETIQUETAS_ESTADO_PEDIDO[estadoPedido] || estadoPedido)}.`;
+    }
+    acciones = botonesRetornoPagoHTML(true);
+  } else if (estadoPago === 'REEMBOLSO_PENDIENTE') {
+    limpiarPagoPendiente();
+    titulo = 'Pago recibido con el pedido cancelado';
+    mensaje = `Stripe confirmó un pago de ${monto} para el pedido ${folio}, pero el pedido fue cancelado. El reembolso queda pendiente de gestión por Capri.`;
+    acciones = botonesRetornoPagoHTML(true);
+  } else if (estadoPago === 'PENDIENTE') {
+    icono = '…';
+    clase = 'payment-return-info';
+    titulo = 'Estamos confirmando tu pago';
+    const seRevisaraSolo = pagoRetorno.intentos < 3;
+    if (seRevisaraSolo) {
+      pagoRetorno.intentos += 1;
+      if (pagoRetorno.temporizador) clearTimeout(pagoRetorno.temporizador);
+      pagoRetorno.temporizador = setTimeout(() => consultarEstadoPagoRetorno(false), 3000);
+    }
+    mensaje = seRevisaraSolo
+      ? `Stripe todavía no confirma el pago de ${monto} para el pedido ${folio}. Esta página se actualizará automáticamente en unos segundos.`
+      : `Stripe todavía no confirma el pago de ${monto} para el pedido ${folio}. Puedes actualizar el estado manualmente o revisar Mis pedidos más tarde.`;
+    acciones = `<button class="btn btn-primary" type="button" data-pago-accion="actualizar" onclick="consultarEstadoPagoRetorno(true)">Actualizar estado</button>${botonesRetornoPagoHTML(false)}`;
+  } else {
+    titulo = 'El pago no se completó';
+    mensaje = `El pago de ${monto} para el pedido ${folio} quedó en estado ${escaparHTML(etiquetaEstadoPago(estadoPago).toLowerCase())}.`;
+    const puedeReintentar = pedidoPendiente && Boolean(metodoEnLinea && pagoEnLinea.habilitado);
+    if (puedeReintentar) {
+      mensaje += ' Tu pedido sigue pendiente y puedes intentarlo de nuevo.';
+      extras = `<div id="pago-retorno-error" class="order-error hidden" role="alert"></div>${campoCorreoRetornoHTML()}`;
+      acciones = `<button class="btn btn-primary" type="button" onclick="reintentarPagoRetorno(this)">Reintentar pago con tarjeta</button>${botonesRetornoPagoHTML(false)}`;
+    } else {
+      acciones = botonesRetornoPagoHTML(true);
+    }
+  }
+  mostrarPanelRetornoPago(`
+    <div class="payment-return-icon ${clase}" aria-hidden="true">${icono}</div>
+    <h2>${escaparHTML(titulo)}</h2>
+    <p>${mensaje}</p>
+    ${detalle}
+    ${extras}
+    <div class="order-confirm-actions">${acciones}</div>`);
+}
+
+async function consultarEstadoPagoRetorno(manual = false) {
+  const panel = document.getElementById('pago-retorno');
+  if (!panel || !pagoRetorno.sesion) return;
+  if (pagoRetorno.temporizador) { clearTimeout(pagoRetorno.temporizador); pagoRetorno.temporizador = null; }
+  if (manual) {
+    pagoRetorno.intentos = 0;
+    const boton = panel.querySelector('[data-pago-accion="actualizar"]');
+    if (boton) { boton.disabled = true; boton.textContent = 'Consultando...'; }
+  }
+  try {
+    const respuesta = await solicitarAPI('pagos/estado', null, 'GET', { sesion: pagoRetorno.sesion, verificar: '1' });
+    renderEstadoPagoRetorno(respuesta);
+  } catch (error) {
+    if (error.status === 404) {
+      renderErrorConsultaPago('No se encontró la sesión de pago indicada. Revisa el enlace o consulta Mis pedidos.', false);
+    } else {
+      renderErrorConsultaPago(error.message || 'No se pudo consultar el estado del pago.', true);
+    }
+  }
+}
+
+async function reintentarPagoRetorno(boton) {
+  const input = document.getElementById('pago-retorno-correo');
+  const correo = input ? input.value.trim() : (pagoRetorno.correo || '');
+  const box = document.getElementById('pago-retorno-error');
+  if (!pagoRetorno.pedidoId) return;
+  if (box) { box.classList.add('hidden'); box.textContent = ''; }
+  if (!usuarioActivo && !correo) {
+    if (box) { box.textContent = 'Escribe el correo con el que registraste el pedido.'; box.classList.remove('hidden'); }
+    input?.focus();
+    return;
+  }
+  if (!usuarioActivo && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(correo)) {
+    if (box) { box.textContent = 'Escribe un correo electrónico válido.'; box.classList.remove('hidden'); }
+    input?.focus();
+    return;
+  }
+  pagoRetorno.correo = correo;
+  try {
+    await iniciarCheckoutStripe(pagoRetorno.pedidoId, correo, boton);
+  } catch (error) {
+    const mensaje = `No se pudo iniciar el pago en línea: ${error.message}`;
+    if (box) { box.textContent = mensaje; box.classList.remove('hidden'); }
+    toast(error.message);
+  }
+}
+
+async function procesarRetornoPago(parametros) {
+  const panel = document.getElementById('pago-retorno');
+  const tipo = String(parametros.get('pago') || '').toLowerCase();
+  if (!panel || !['exito', 'cancelado'].includes(tipo)) return;
+  const pedidoId = String(parametros.get('pedido') || '').trim().toUpperCase();
+  const sesionId = String(parametros.get('sesion') || '').trim();
+  const pendiente = leerPagoPendiente();
+  const coincide = pendiente && (!pedidoId || pendiente.pedido === pedidoId);
+  pagoRetorno = {
+    pedidoId,
+    correo: coincide ? pendiente.correo : '',
+    sesion: sesionId,
+    metodoPago: '',
+    intentos: 0,
+    temporizador: null
+  };
+  if (tipo === 'cancelado') {
+    renderPagoCancelado();
+    return;
+  }
+  if (!sesionId || !/^cs_[A-Za-z0-9_]{5,240}$/.test(sesionId)) {
+    renderErrorConsultaPago('El enlace de retorno no incluye una sesión de pago válida de Stripe.', false);
+    return;
+  }
+  mostrarPanelRetornoPago(`
+    <div class="payment-return-icon payment-return-info" aria-hidden="true">…</div>
+    <h2>Verificando tu pago...</h2>
+    <p>Estamos consultando con Stripe el estado de tu pago. No cierres esta página.</p>`);
+  await consultarEstadoPagoRetorno(false);
 }
 
 async function registrarPedidoMariaDB(datos) {
@@ -1824,17 +2177,30 @@ async function registrarPedidoCliente(boton) {
     return;
   }
   operacionPedidoEnCurso = true;
-  const textoOriginal = boton?.textContent || '';
   if (boton) { boton.disabled = true; boton.textContent = 'Guardando pedido...'; }
   try {
     const pedido = await registrarPedidoMariaDB(datos);
     carrito = [];
     actualizarCarritoUI();
+    ultimoCorreoPedido = datos.correo;
     try {
       const inventario = await solicitarAPI('productos');
       if (Array.isArray(inventario.productos)) DB.productos = inventario.productos;
     } catch (error) {
       toast(`El pedido se guardó, pero el inventario no pudo actualizarse en pantalla: ${error.message}`);
+    }
+    const requierePagoEnLinea = String(pedido.estado || 'PENDIENTE').toUpperCase() === 'PENDIENTE'
+      && esMetodoPagoEnLinea(pedido.metodoPago || datos.metodoPago);
+    if (requierePagoEnLinea) {
+      try {
+        await iniciarCheckoutStripe(pedido.id, datos.correo, boton);
+        return;
+      } catch (error) {
+        const mensaje = `Tu pedido ${pedido.id} quedó registrado, pero no se pudo iniciar el pago en línea: ${error.message}`;
+        renderConfirmacionPedido(pedido, mensaje);
+        toast(`Pedido ${pedido.id} registrado. Reintenta el pago con tarjeta.`);
+        return;
+      }
     }
     renderConfirmacionPedido(pedido);
     toast(`Pedido ${pedido.id} registrado.`);
@@ -1842,7 +2208,8 @@ async function registrarPedidoCliente(boton) {
     mostrarErrorPedido(error.message);
   } finally {
     operacionPedidoEnCurso = false;
-    if (boton) { boton.disabled = false; boton.textContent = textoOriginal || 'Confirmar Pedido'; }
+    if (boton) boton.disabled = false;
+    actualizarAvisoPago();
   }
 }
 
@@ -2497,10 +2864,10 @@ async function elaborarFacturaAdmin() {
   }
 }
 
-function renderTablaFacturas(facturas = DB.facturas, mensajeVacio = 'No hay facturas que coincidan con los filtros.') {
-  const tabla = document.getElementById('tabla-facturas');
+function renderTablaFacturas(facturas = DB.facturas, mensajeVacio = 'No hay facturas que coincidan con los filtros.', tablaId = 'tabla-facturas') {
+  const tabla = document.getElementById(tablaId);
   if (!tabla) return;
-  const resumen = document.getElementById('adm-buscar-resultado');
+  const resumen = tablaId === 'tabla-facturas' ? document.getElementById('adm-buscar-resultado') : null;
   if (resumen) resumen.textContent = `Mostrando ${facturas.length} ${facturas.length === 1 ? 'factura' : 'facturas'}.`;
   tabla.innerHTML = `
     <thead>
@@ -2630,26 +2997,29 @@ function limpiarFiltrosHistorialOC() {
   renderTablaOC();
 }
 
-function renderTablaOC() {
-  const tabla = document.getElementById('tabla-oc');
+function renderTablaOC(tablaId = 'tabla-oc') {
+  const tabla = document.getElementById(tablaId);
   if (!tabla) return;
+  const esTablaHistorial = tablaId === 'tabla-oc';
 
-  const busqueda = (document.getElementById('historial-oc-busqueda')?.value || '')
-    .trim()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLocaleLowerCase('es-MX');
-  const estadoFiltro = document.getElementById('historial-oc-estado')?.value || '';
-  const fechaDesde = document.getElementById('historial-oc-desde')?.value || '';
-  const fechaHasta = document.getElementById('historial-oc-hasta')?.value || '';
-  const resumen = document.getElementById('historial-oc-resumen');
-  const rangoInvalido = Boolean(fechaDesde && fechaHasta && fechaDesde > fechaHasta);
+  const busqueda = esTablaHistorial
+    ? (document.getElementById('historial-oc-busqueda')?.value || '')
+        .trim()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLocaleLowerCase('es-MX')
+    : '';
+  const estadoFiltro = esTablaHistorial ? (document.getElementById('historial-oc-estado')?.value || '') : '';
+  const fechaDesde = esTablaHistorial ? (document.getElementById('historial-oc-desde')?.value || '') : '';
+  const fechaHasta = esTablaHistorial ? (document.getElementById('historial-oc-hasta')?.value || '') : '';
+  const resumen = esTablaHistorial ? document.getElementById('historial-oc-resumen') : null;
+  const rangoInvalido = esTablaHistorial && Boolean(fechaDesde && fechaHasta && fechaDesde > fechaHasta);
 
   const ordenes = [...DB.ordenesCompra].sort((a, b) => {
     const diferenciaFecha = String(b.fechaEmision || '').localeCompare(String(a.fechaEmision || ''));
     return diferenciaFecha || Number(b.idInterno || 0) - Number(a.idInterno || 0);
   });
-  const filtradas = ordenes.filter(orden => {
+  const filtradas = !esTablaHistorial ? ordenes : ordenes.filter(orden => {
     const fechaOrden = String(orden.fechaEmision || '').slice(0, 10);
     const textoOrden = [
       orden.id,
@@ -2736,7 +3106,7 @@ function refrescarTodo() {
   poblarSelectOpciones(document.getElementById('cli-metodo-pago'), DB.metodosPago);
 
   // Selects cliente
-  const pedidosPendientes = DB.pedidos.filter(p => !p.facturado);
+  const pedidosPendientes = DB.pedidos.filter(p => !p.facturado && String(p.estado || '').toUpperCase() !== 'CANCELADO');
   const selectorPedidoCliente = document.getElementById('cli-pedido-facturar');
   if (selectorPedidoCliente) selectorPedidoCliente.innerHTML = pedidosPendientes.length
     ? pedidosPendientes.map(p => `<option value="${escaparHTML(p.id)}">${escaparHTML(p.id)} — ${escaparHTML(p.cliente)} ($${p.total.toLocaleString()})</option>`).join('')
@@ -2756,10 +3126,11 @@ function refrescarTodo() {
   if (selectorProveedorProducto) selectorProveedorProducto.innerHTML = DB.proveedores.map(pr =>
     `<option value="${escaparHTML(pr.id)}">${escaparHTML(pr.nombre)}</option>`
   ).join('');
+  const pedidosFacturablesAdmin = DB.pedidos.filter(p => String(p.estado || '').toUpperCase() !== 'CANCELADO');
   const selectorPedidoAdmin = document.getElementById('adm-fact-pedido');
-  if (selectorPedidoAdmin) selectorPedidoAdmin.innerHTML = DB.pedidos.length
-    ? DB.pedidos.map(p => `<option value="${escaparHTML(p.id)}">${escaparHTML(p.id)} — ${escaparHTML(p.cliente)} (${p.facturado ? 'Facturado' : 'Pendiente'})</option>`).join('')
-    : `<option value="">(Sin pedidos)</option>`;
+  if (selectorPedidoAdmin) selectorPedidoAdmin.innerHTML = pedidosFacturablesAdmin.length
+    ? pedidosFacturablesAdmin.map(p => `<option value="${escaparHTML(p.id)}">${escaparHTML(p.id)} — ${escaparHTML(p.cliente)} (${p.facturado ? 'Facturado' : 'Pendiente'})</option>`).join('')
+    : `<option value="">(Sin pedidos disponibles)</option>`;
 
   renderTablaPedidos();
 
@@ -2767,10 +3138,13 @@ function refrescarTodo() {
 
   renderTablaOC();
 
+  actualizarAlmacenAdmin();
+
   renderCatalogo('cli');
   renderCatalogo('admin');
   renderInicio();
   actualizarCarritoUI();
+  actualizarAvisoPago();
   calcularTotalOC();
 }
 
@@ -2809,6 +3183,7 @@ async function iniciarAplicacion() {
     actualizarCarritoUI();
   } else {
     actualizarCarritoUI();
+    actualizarAvisoPago();
   }
   if (!apiConectada) {
     const facturaMuestra = DB.facturas.find(f => f.esMuestra);
@@ -2840,6 +3215,10 @@ async function iniciarAplicacion() {
     } else if (!usuarioActivo && document.getElementById('pantalla-login')) {
       mostrarLogin();
     }
+  }
+  const retornoPago = (parametrosURL.get('pago') || '').toLowerCase();
+  if (['exito', 'cancelado'].includes(retornoPago)) {
+    await procesarRetornoPago(parametrosURL);
   }
 }
 

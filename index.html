@@ -267,11 +267,11 @@
         <div class="grid-2">
           <div class="form-group">
             <label>RFC</label>
-            <input type="text" id="cli-fact-rfc" value="CAPR900101ABC">
+            <input type="text" id="cli-fact-rfc" placeholder="RFC con homoclave" maxlength="13" required>
           </div>
           <div class="form-group">
             <label>Razón Social</label>
-            <input type="text" id="cli-fact-razon" value="Cliente Capri S.A. de C.V.">
+            <input type="text" id="cli-fact-razon" placeholder="Razón social del cliente" maxlength="150" required>
           </div>
         </div>
         <div class="grid-2">
@@ -286,7 +286,7 @@
           </div>
           <div class="form-group">
             <label>Código Postal Fiscal</label>
-            <input type="text" id="cli-fact-cp" value="64000">
+            <input type="text" id="cli-fact-cp" placeholder="5 dígitos" maxlength="5" inputmode="numeric" required>
           </div>
         </div>
         <div class="grid-2">
@@ -309,7 +309,7 @@
         </div>
         <div class="form-group">
           <label>Correo de envío de factura</label>
-          <input type="email" id="cli-fact-correo" value="facturacion@clientecapri.mx">
+          <input type="email" id="cli-fact-correo" placeholder="correo@ejemplo.com" maxlength="100">
         </div>
         <button class="btn btn-primary" onclick="elaborarFacturaCliente()">Elaborar Factura</button>
         <div id="cli-factura-creada" class="invoice-created-result hidden" aria-live="polite"></div>
