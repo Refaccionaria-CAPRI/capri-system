@@ -62,7 +62,7 @@
           </div>
           <fieldset class="checkout-payment-fieldset">
             <legend>¿Cómo quieres pagar?</legend>
-            <p class="checkout-payment-hint">Elige cómo pagar. Stripe procesa el pago de forma segura; los datos de tarjeta se ingresan directamente en su plataforma.</p>
+            <p id="checkout-payment-hint" class="checkout-payment-hint">Elige el método de pago. Si el pago en línea está disponible, Stripe procesa el pago de forma segura; de lo contrario, tu pedido quedará pendiente de confirmación por Capri.</p>
             <div class="checkout-payment-options">
               <label class="checkout-payment-choice">
                 <input type="radio" name="cli-metodo-pago-visual" value="Tarjeta de crédito" onchange="seleccionarMetodoPagoCheckout(this.value)" checked>
@@ -106,8 +106,9 @@
             <label>Observaciones del pedido</label>
             <textarea id="cli-observaciones" rows="2" placeholder="Ej. Entregar en bodega 3..." maxlength="1000"></textarea>
           </div>
-          <button class="btn btn-primary checkout-submit" type="submit">Continuar al pago seguro</button>
-          <p id="checkout-submit-note" class="checkout-submit-note">Podrás revisar el total antes de completar el pago.</p>
+          <button class="btn btn-primary checkout-submit" type="submit">Confirmar pedido</button>
+          <p id="checkout-submit-note" class="checkout-submit-note">Tu pedido quedará pendiente de confirmación por Capri.</p>
+          <p class="checkout-legal-note">Al confirmar tu pedido aceptas los <a href="terminos.html">términos y condiciones</a> y el <a href="aviso-privacidad.html">aviso de privacidad</a>.</p>
           </form>
         </div>
       </div>
@@ -115,6 +116,7 @@
 
 
 </main>
+<footer class="site-footer"><p>© Capri. <a href="catalogo.html">Catálogo</a> · <a href="contacto.html">Contacto</a> · <a href="aviso-privacidad.html">Aviso de privacidad</a> · <a href="terminos.html">Términos y condiciones</a></p></footer>
 <script src="../js/app.js"></script>
 </body>
 </html>

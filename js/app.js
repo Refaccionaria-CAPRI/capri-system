@@ -1290,16 +1290,105 @@ function alternarVisibilidadContrasena(inputId, boton) {
   actualizarVisibilidadContrasena(input, boton, input.type === 'password');
 }
 
-function cambiarPestanaLogin(pestana) {
-  const registro = pestana === 'registro';
-  document.getElementById('panel-login').classList.toggle('hidden', registro);
-  document.getElementById('panel-registro').classList.toggle('hidden', !registro);
-  document.getElementById('tab-login').classList.toggle('active', !registro);
-  document.getElementById('tab-registro').classList.toggle('active', registro);
-  document.getElementById('tab-login').setAttribute('aria-selected', String(!registro));
-  document.getElementById('tab-registro').setAttribute('aria-selected', String(registro));
+function mostrarPanelLogin(panel) {
+  const paneles = { login: 'panel-login', registro: 'panel-registro', recuperar: 'panel-recuperar', restablecer: 'panel-restablecer' };
+  Object.entries(paneles).forEach(([clave, id]) => {
+    document.getElementById(id)?.classList.toggle('hidden', clave !== panel);
+  });
+  const esLogin = panel === 'login';
+  const esRegistro = panel === 'registro';
+  document.querySelector('#pantalla-login .login-tabs')?.classList.toggle('hidden', !esLogin && !esRegistro);
+  document.getElementById('tab-login')?.classList.toggle('active', esLogin);
+  document.getElementById('tab-registro')?.classList.toggle('active', esRegistro);
+  document.getElementById('tab-login')?.setAttribute('aria-selected', String(esLogin));
+  document.getElementById('tab-registro')?.setAttribute('aria-selected', String(esRegistro));
+  const titulos = { login: 'login-titulo', registro: 'registro-titulo', recuperar: 'recuperar-titulo', restablecer: 'restablecer-titulo' };
   document.querySelector('#pantalla-login [role="dialog"]')
-    ?.setAttribute('aria-labelledby', registro ? 'registro-titulo' : 'login-titulo');
+    ?.setAttribute('aria-labelledby', titulos[panel] || 'login-titulo');
+}
+
+function cambiarPestanaLogin(pestana) {
+  mostrarPanelLogin(pestana === 'registro' ? 'registro' : 'login');
+}
+
+function mostrarRecuperarPassword() {
+  mostrarPanelLogin('recuperar');
+  const estado = document.getElementById('recuperar-status');
+  if (estado) estado.textContent = 'Te enviaremos un enlace si el correo está registrado.';
+  document.querySelector('#panel-recuperar form')?.reset();
+  document.getElementById('recup-email')?.focus();
+}
+
+function volverALogin() {
+  cambiarPestanaLogin('login');
+  document.getElementById('adm-usuario')?.focus();
+}
+
+function mostrarRestablecerPassword(token) {
+  const limpio = /^[a-f0-9]{64}$/i.test(String(token || '')) ? String(token).toLowerCase() : '';
+  mostrarPanelLogin('restablecer');
+  const form = document.querySelector('#panel-restablecer form');
+  if (form) form.reset();
+  const input = document.getElementById('reset-token');
+  if (input) input.value = limpio;
+  const estado = document.getElementById('restablecer-status');
+  if (estado) {
+    estado.textContent = limpio
+      ? 'El enlace vence 30 minutos después de solicitarlo y solo puede usarse una vez.'
+      : 'El enlace de recuperación no es válido. Solicita uno nuevo.';
+  }
+  document.getElementById('reset-password')?.focus();
+}
+
+async function solicitarRecuperacionPassword(event) {
+  event.preventDefault();
+  if (!apiConectada) {
+    toast('Sin conexión con MariaDB no es posible recuperar la contraseña.');
+    return;
+  }
+  const email = document.getElementById('recup-email').value.trim().toLowerCase();
+  const estado = document.getElementById('recuperar-status');
+  const boton = event.target.querySelector('button[type="submit"]');
+  if (boton) boton.disabled = true;
+  try {
+    const respuesta = await solicitarAPI('password/recuperar', { correo: email }, 'POST');
+    if (estado) estado.textContent = respuesta.mensaje || 'Si el correo está registrado, recibirás un enlace para restablecer tu contraseña.';
+    event.target.reset();
+  } catch (error) {
+    if (estado) estado.textContent = error.message;
+  } finally {
+    if (boton) boton.disabled = false;
+  }
+}
+
+async function restablecerPassword(event) {
+  event.preventDefault();
+  if (!apiConectada) {
+    toast('Sin conexión con MariaDB no es posible actualizar la contraseña.');
+    return;
+  }
+  const token = document.getElementById('reset-token')?.value || '';
+  const password = document.getElementById('reset-password').value;
+  const confirmacion = document.getElementById('reset-password-confirm').value;
+  const estado = document.getElementById('restablecer-status');
+  if (password !== confirmacion) {
+    if (estado) estado.textContent = 'Las contraseñas no coinciden.';
+    return;
+  }
+  const boton = event.target.querySelector('button[type="submit"]');
+  if (boton) boton.disabled = true;
+  try {
+    const respuesta = await solicitarAPI('password/restablecer', { token, password }, 'POST');
+    if (estado) estado.textContent = respuesta.mensaje || 'Tu contraseña se actualizó correctamente. Ya puedes iniciar sesión.';
+    event.target.reset();
+    const input = document.getElementById('reset-token');
+    if (input) input.value = '';
+    toast('Contraseña actualizada. Inicia sesión con tu nueva contraseña.');
+  } catch (error) {
+    if (estado) estado.textContent = error.message;
+  } finally {
+    if (boton) boton.disabled = false;
+  }
 }
 
 async function registrarCliente(event) {
@@ -1818,11 +1907,18 @@ function renderConfirmacionPedido(pedido, pagoError = '') {
   `).join('');
   const esCliente = usuarioActivo?.rol === 'CLIENTE';
   const destinoMisPedidos = esCliente ? `${indexUrl}?pedidos=1` : `${indexUrl}?login=1`;
-  const requierePagoEnLinea = String(pedido.estado || 'PENDIENTE').toUpperCase() === 'PENDIENTE'
+  const estadoPedido = String(pedido.estado || 'PENDIENTE').toUpperCase();
+  const requierePagoEnLinea = estadoPedido === 'PENDIENTE'
     && esMetodoPagoEnLinea(pedido.metodoPago);
+  const pendienteConfirmacion = estadoPedido === 'PENDIENTE' && !requierePagoEnLinea;
+  const mensajeEstado = requierePagoEnLinea
+    ? ' Aún falta completar el pago en línea.'
+    : pendienteConfirmacion
+      ? ' Tu pedido quedó pendiente de confirmación por Capri; te contactaremos para coordinar el pago y la entrega.'
+      : ' Guárdalo para cualquier aclaración.';
   cont.innerHTML = `
     <h2>Pedido ${escaparHTML(pedido.id)} registrado</h2>
-    <p>Tu pedido se guardó correctamente.${requierePagoEnLinea ? ' Aún falta completar el pago en línea.' : ' Guárdalo para cualquier aclaración.'}</p>
+    <p>Tu pedido se guardó correctamente.${mensajeEstado}</p>
     <div id="pedido-confirmado-error" class="order-error ${pagoError ? '' : 'hidden'}" role="alert">${escaparHTML(pagoError)}</div>
     <div class="order-summary">
       <p><strong>Folio:</strong> ${escaparHTML(pedido.id)} · <strong>Fecha:</strong> ${escaparHTML(pedido.fecha)}</p>
@@ -1863,6 +1959,20 @@ function actualizarAvisoPago() {
   const metodo = select?.value || '';
   const esOxxo = esMetodoPagoOxxo(metodo);
   const enLinea = Boolean(select && esMetodoPagoEnLinea(metodo));
+  const hint = document.getElementById('checkout-payment-hint');
+  if (hint) {
+    hint.textContent = pagoEnLinea.habilitado
+      ? 'Elige cómo pagar. Stripe procesa el pago de forma segura; los datos de tarjeta se ingresan directamente en su plataforma.'
+      : 'Elige el método de pago. El pago en línea no está disponible por el momento; tu pedido quedará pendiente de confirmación por Capri.';
+  }
+  document.querySelectorAll('.checkout-payment-choice').forEach(choice => {
+    const input = choice.querySelector('input[name="cli-metodo-pago-visual"]');
+    const detalle = choice.querySelector('.checkout-payment-copy small');
+    if (!input || !detalle) return;
+    detalle.textContent = pagoEnLinea.habilitado
+      ? (esMetodoPagoOxxo(input.value) ? 'Referencia en OXXO y establecimientos autorizados' : 'Pago en línea seguro')
+      : 'Pago coordinado con Capri';
+  });
   document.querySelectorAll('input[name="cli-metodo-pago-visual"]').forEach(radio => {
     radio.checked = radio.value === metodo;
   });
@@ -2271,16 +2381,25 @@ async function registrarPedidoCliente(boton) {
     mostrarErrorPedido('La fecha de entrega no es válida.');
     return;
   }
+  const pagoEnLinea = esMetodoPagoEnLinea(datos.metodoPago);
   operacionPedidoEnCurso = true;
   if (boton) {
     boton.disabled = true;
-    boton.textContent = esMetodoPagoEnLinea(datos.metodoPago)
+    boton.textContent = pagoEnLinea
       ? esMetodoPagoOxxo(datos.metodoPago) ? 'Generando referencia...' : 'Conectando con Stripe...'
       : 'Registrando pedido...';
   }
   try {
-    await iniciarPrecheckoutStripe(datos, boton);
-    return;
+    if (pagoEnLinea) {
+      await iniciarPrecheckoutStripe(datos, boton);
+      return;
+    }
+    const pedido = await registrarPedidoMariaDB(datos);
+    carrito = [];
+    actualizarCarritoUI();
+    ultimoCorreoPedido = datos.correo;
+    renderConfirmacionPedido(pedido);
+    toast(`Pedido ${pedido.id} registrado.`);
   } catch (error) {
     mostrarErrorPedido(error.message);
   } finally {
@@ -3290,7 +3409,12 @@ async function iniciarAplicacion() {
     history.replaceState({}, '', window.location.pathname);
     irAdmin(seccionAdmin);
   }
-  if (parametrosURL.get('login') === '1' && document.getElementById('pantalla-login')) mostrarLogin();
+  if (parametrosURL.get('recuperar') === '1' && document.getElementById('pantalla-login')) {
+    mostrarLogin();
+    mostrarRestablecerPassword(parametrosURL.get('token') || '');
+  } else if (parametrosURL.get('login') === '1' && document.getElementById('pantalla-login')) {
+    mostrarLogin();
+  }
   if (parametrosURL.get('cuenta') === '1' && usuarioActivo) toggleAccountPanel(true);
   if (parametrosURL.get('pedidos') === '1' && document.getElementById('vista-cliente')) {
     if (usuarioActivo?.rol === 'CLIENTE') {

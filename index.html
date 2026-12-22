@@ -79,6 +79,7 @@
         <div class="form-group"><label for="adm-password">Contraseña</label><div class="password-field"><input type="password" id="adm-password" autocomplete="current-password" placeholder="Tu contraseña" required><button id="adm-password-toggle" class="password-toggle" type="button" aria-label="Mostrar contraseña" aria-controls="adm-password" aria-pressed="false" onclick="alternarVisibilidadContrasena('adm-password', this)"><span class="password-toggle-text">Mostrar</span></button></div></div>
         <button class="btn btn-primary login-submit" type="submit">Ingresar</button>
       </form>
+      <div class="login-links"><button class="login-link" type="button" onclick="mostrarRecuperarPassword()">¿Olvidaste tu contraseña?</button></div>
       <div id="login-hint" class="login-hint" role="status" aria-live="polite">Inicia sesión con las credenciales configuradas para tu cuenta Capri.</div>
     </div>
     <div id="panel-registro" class="hidden" role="tabpanel" aria-labelledby="tab-registro">
@@ -90,6 +91,28 @@
         <div class="form-group"><label for="reg-password">Contraseña</label><input id="reg-password" type="password" autocomplete="new-password" minlength="8" required></div>
         <button class="btn btn-primary" style="width:100%;" type="submit">Crear cuenta</button>
       </form>
+    </div>
+    <div id="panel-recuperar" class="hidden" role="tabpanel" aria-labelledby="recuperar-titulo">
+      <h2 id="recuperar-titulo">Recupera tu contraseña</h2>
+      <p id="recuperar-descripcion">Escribe el correo de tu cuenta Capri y te enviaremos un enlace para crear una nueva contraseña.</p>
+      <form class="login-form" onsubmit="solicitarRecuperacionPassword(event)">
+        <div class="form-group"><label for="recup-email">Correo electrónico</label><input type="email" id="recup-email" autocomplete="email" placeholder="correo@ejemplo.com" maxlength="100" required></div>
+        <button class="btn btn-primary login-submit" type="submit">Enviar enlace</button>
+      </form>
+      <div id="recuperar-status" class="login-hint" role="status" aria-live="polite">Te enviaremos un enlace si el correo está registrado.</div>
+      <div class="login-links"><button class="login-link" type="button" onclick="volverALogin()">Volver al inicio de sesión</button></div>
+    </div>
+    <div id="panel-restablecer" class="hidden" role="tabpanel" aria-labelledby="restablecer-titulo">
+      <h2 id="restablecer-titulo">Crea una nueva contraseña</h2>
+      <p>Escribe la nueva contraseña de tu cuenta Capri. El enlace solo puede usarse una vez.</p>
+      <form class="login-form" onsubmit="restablecerPassword(event)">
+        <input type="hidden" id="reset-token" value="">
+        <div class="form-group"><label for="reset-password">Nueva contraseña</label><div class="password-field"><input type="password" id="reset-password" autocomplete="new-password" minlength="8" maxlength="200" required><button class="password-toggle" type="button" aria-label="Mostrar contraseña" aria-controls="reset-password" aria-pressed="false" onclick="alternarVisibilidadContrasena('reset-password', this)"><span class="password-toggle-text">Mostrar</span></button></div></div>
+        <div class="form-group"><label for="reset-password-confirm">Confirma la contraseña</label><input type="password" id="reset-password-confirm" autocomplete="new-password" minlength="8" maxlength="200" required></div>
+        <button class="btn btn-primary login-submit" type="submit">Guardar nueva contraseña</button>
+      </form>
+      <div id="restablecer-status" class="login-hint" role="status" aria-live="polite"></div>
+      <div class="login-links"><button class="login-link" type="button" onclick="volverALogin()">Ir al inicio de sesión</button></div>
     </div>
   </section>
 </div>
@@ -335,7 +358,7 @@
 </div>
 
 <footer class="site-footer">
-  <p>© Capri. <a href="pages/contacto.html">Contacto</a> · <a href="pages/nosotros.html">Sobre nosotros</a></p>
+  <p>© Capri. <a href="pages/contacto.html">Contacto</a> · <a href="pages/nosotros.html">Sobre nosotros</a> · <a href="pages/aviso-privacidad.html">Aviso de privacidad</a> · <a href="pages/terminos.html">Términos y condiciones</a></p>
 </footer>
 
 <button id="cart-fab" class="cart-fab" type="button" onclick="abrirCarrito()" aria-label="Abrir carrito" title="Abrir carrito"><span aria-hidden="true">🛒</span><b id="cart-fab-count">0</b></button>

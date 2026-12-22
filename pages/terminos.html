@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Términos y condiciones | Capri</title>
+<link rel="stylesheet" href="../css/styles.css">
+</head>
+<body class="info-page">
+<header>
+  <a class="brand" href="../index.html#inicio" aria-label="Capri, ir al inicio"><img class="brand-logo" src="../assets/logo-capri.png" data-logo-light="../assets/logo-capri.png" data-logo-dark="../assets/logo-capri-dark.png" alt="Capri Refacciones y Servicio"></a>
+  <nav class="main-nav" aria-label="Navegación principal"><a href="../index.html#inicio">Inicio</a><a href="catalogo.html">Catálogo</a><a href="nosotros.html">Nosotros</a><a href="contacto.html">Contacto</a></nav>
+  <div class="header-right"><button id="theme-toggle" class="theme-toggle" type="button" onclick="toggleTheme()" aria-label="Cambiar tema">☾</button><button class="cart-btn" type="button" onclick="abrirCarrito()">🛒 Carrito <span id="cart-count" class="cart-count">0</span></button><button id="btn-acceso-admin" class="btn-header" type="button" onclick="navegarInicioSesion()">Inicio de sesión</button><button id="btn-cuenta" class="account-trigger hidden" type="button" onclick="navegarInicioSesion()"><span id="account-trigger-avatar" class="account-avatar account-avatar-small">C</span><span id="account-trigger-name">Mi cuenta</span><span aria-hidden="true">⌄</span></button></div>
+</header>
+<nav class="mobile-bottom-nav" aria-label="Navegación rápida"><button type="button" onclick="navegarInicio()"><span>⌂</span><small>Inicio</small></button><button type="button" onclick="navegarCatalogo()"><span>▦</span><small>Catálogo</small></button><button class="mobile-cart" type="button" onclick="abrirCarrito()"><span>🛒</span><small>Carrito</small><b id="mobile-cart-count">0</b></button><button type="button" onclick="navegarContacto()"><span>✉</span><small>Contacto</small></button><button id="mobile-account-button" type="button" onclick="navegarInicioSesion()"><span>♡</span><small>Iniciar sesión</small></button></nav>
+<button id="mobile-theme-toggle" class="mobile-theme-toggle" type="button" onclick="toggleTheme()" aria-label="Cambiar tema">☾</button>
+
+<div id="carrito-overlay" class="cart-overlay hidden" onclick="cerrarCarritoSiFondo(event)">
+  <aside class="cart-drawer" role="dialog" aria-modal="true" aria-labelledby="cart-drawer-title">
+    <div class="cart-drawer-header"><div><span class="cart-drawer-kicker">TU COMPRA</span><h2 id="cart-drawer-title">Carrito</h2></div><button class="cart-drawer-close" type="button" aria-label="Cerrar carrito" onclick="cerrarCarrito()">&times;</button></div>
+    <div id="carrito-preview-lista" class="cart-drawer-content"></div>
+    <div class="cart-drawer-actions"><a class="btn btn-primary" href="carrito.html">Continuar y pagar</a><button class="btn btn-outline" type="button" onclick="cerrarCarrito()">Seguir comprando</button></div>
+  </aside>
+</div>
+<main class="info-page-main legal-page">
+  <section class="info-hero">
+    <span class="home-kicker">CAPRI · INFORMACIÓN LEGAL</span>
+    <h1>Términos y condiciones</h1>
+    <p>Estas condiciones regulan el uso del sitio web, del catálogo en línea y del registro de pedidos de Capri Refacciones y Servicio.</p>
+    <span class="legal-updated">Última actualización: diciembre de 2026</span>
+  </section>
+  <section class="info-content-section">
+    <h2>1. Aceptación de las condiciones</h2>
+    <p>Al navegar en este sitio, crear una cuenta o registrar un pedido aceptas estos términos y condiciones, así como el <a href="aviso-privacidad.html">Aviso de privacidad</a>. Si no estás de acuerdo con alguna disposición, te pedimos no utilizar el sitio ni registrar pedidos.</p>
+
+    <h2>2. Uso del sitio</h2>
+    <p>El sitio tiene como finalidad mostrar el catálogo de refacciones y productos de Capri, permitir la consulta de disponibilidad y facilitar el registro de pedidos. Te comprometes a proporcionar información veraz y actualizada, a usar tu cuenta de forma personal y a no realizar acciones que afecten la seguridad, disponibilidad o funcionamiento del sitio.</p>
+
+    <h2>3. Cuenta de cliente</h2>
+    <p>Para consultar tus pedidos y agilizar futuras compras puedes crear una cuenta con tu correo electrónico y una contraseña de al menos 8 caracteres. Eres responsable de mantener la confidencialidad de tu contraseña y de las actividades realizadas con tu cuenta. Si olvidas tu contraseña, puedes solicitar un enlace de recuperación por correo electrónico; el enlace es personal, tiene una vigencia de 30 minutos y solo puede usarse una vez.</p>
+
+    <h2>4. Productos, precios y disponibilidad</h2>
+    <p>Los productos publicados están sujetos a disponibilidad de inventario. Los precios se muestran en pesos mexicanos (MXN); en el resumen del pedido se desglosan el subtotal, el IVA del 16 % y el total. Nos reservamos el derecho de corregir errores evidentes de precio, descripción o existencia, así como de actualizar el catálogo sin previo aviso. La publicación de un producto no garantiza su existencia hasta que el pedido sea confirmado.</p>
+
+    <h2>5. Registro y confirmación de pedidos</h2>
+    <p>Al confirmar el formulario de compra, el sistema valida los datos del cliente, los productos y el stock disponible, y registra el pedido con un folio. Un pedido registrado no descuenta existencias hasta que es confirmado por Capri o se acredita el pago en línea cuando este servicio está habilitado. El administrador de Capri puede confirmar o cancelar el pedido desde el panel de gestión; el cliente recibe un correo con el folio y el estado correspondiente.</p>
+    <p>Si un pedido no puede cumplirse por falta de stock, error en los datos o cualquier otra causa justificada, Capri se comunicará contigo para ofrecer una alternativa o cancelar el pedido sin costo.</p>
+
+    <h2>6. Formas de pago</h2>
+    <p>Los métodos de pago disponibles se muestran en el formulario de compra y pueden variar según la configuración vigente del sitio:</p>
+    <ul>
+      <li><strong>Tarjeta de crédito y tarjeta de débito:</strong> cuando el pago en línea está habilitado, se procesan mediante Stripe Checkout en una página segura de Stripe. Capri no almacena los datos de tu tarjeta.</li>
+      <li><strong>Pago en establecimientos autorizados:</strong> cuando el pago en línea está habilitado, Stripe puede generar una referencia para pagar en OXXO u otros establecimientos autorizados. El pedido se confirma cuando el pago es acreditado.</li>
+      <li><strong>Confirmación manual:</strong> si el pago en línea no está disponible, el pedido queda pendiente de confirmación por Capri y nos pondremos en contacto contigo para coordinar la forma de pago y la entrega.</li>
+    </ul>
+    <p>Los pagos en línea están sujetos a las políticas y tiempos de acreditación del proveedor de pagos y de las instituciones financieras correspondientes.</p>
+
+    <h2>7. Envíos y entregas</h2>
+    <p>Realizamos envíos dentro y fuera de la República Mexicana. El costo y el tiempo de envío se cotizan según la ubicación de entrega y se informan antes de confirmar el pedido. La fecha de entrega indicada en el formulario es una fecha deseada, sujeta a confirmación y disponibilidad logística. Es responsabilidad del cliente proporcionar una dirección completa y correcta, así como estar disponible para recibir el pedido.</p>
+
+    <h2>8. Facturación</h2>
+    <p>El sitio permite registrar los datos fiscales y generar un comprobante interno de factura asociado a tu pedido. Este registro es un control interno de Capri y no constituye por sí mismo un CFDI timbrado ante el Servicio de Administración Tributaria (SAT). Si requieres una factura fiscal con efectos tributarios, comunícate con nosotros para coordinar su emisión conforme a los requisitos aplicables.</p>
+
+    <h2>9. Cancelaciones y devoluciones</h2>
+    <p>Puedes solicitar la cancelación de un pedido antes de que sea entregado o facturado comunicándote con Capri. Una vez entregado el pedido, las devoluciones o cambios se atenderán según la naturaleza del producto y la legislación aplicable, siempre que el producto se encuentre en las condiciones originales. Los pagos realizados en línea que deban reembolsarse se gestionarán a través del proveedor de pagos correspondiente.</p>
+
+    <h2>10. Propiedad intelectual</h2>
+    <p>El contenido del sitio —incluyendo textos, logotipos, imágenes, diseño y código— pertenece a Capri o se utiliza con autorización. No está permitido reproducirlo, distribuirlo o modificarlo sin consentimiento previo por escrito.</p>
+
+    <h2>11. Limitación de responsabilidad</h2>
+    <p>Capri procura que la información del catálogo sea correcta y que el sitio esté disponible, pero no garantiza que no existan interrupciones, errores técnicos o inexactitudes. En la medida permitida por la ley, Capri no será responsable por daños derivados del uso indebido del sitio o de la imposibilidad temporal de acceder a él.</p>
+
+    <h2>12. Modificaciones y legislación aplicable</h2>
+    <p>Podemos modificar estos términos en cualquier momento; la versión vigente estará disponible en esta página con su fecha de actualización. Estos términos se rigen por las leyes de los Estados Unidos Mexicanos. Para cualquier controversia, las partes se someterán a los tribunales competentes de la jurisdicción que corresponda al domicilio de Capri, sin perjuicio de los derechos que la legislación de protección al consumidor reconozca al cliente.</p>
+
+    <p>Consulta también nuestro <a href="aviso-privacidad.html">Aviso de privacidad</a>.</p>
+  </section>
+</main>
+<footer class="site-footer"><p>© Capri. <a href="contacto.html">Contacto</a> · <a href="nosotros.html">Sobre nosotros</a> · <a href="aviso-privacidad.html">Aviso de privacidad</a> · <a href="../index.html#inicio">Inicio</a></p></footer>
+<button id="cart-fab" class="cart-fab" type="button" onclick="abrirCarrito()" aria-label="Abrir carrito" title="Abrir carrito"><span aria-hidden="true">🛒</span><b id="cart-fab-count">0</b></button>
+<script src="../js/app.js"></script>
+</body>
+</html>

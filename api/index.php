@@ -353,6 +353,260 @@ function stripeFirmaValida(string $payload, string $cabecera, string $secreto, i
     return false;
 }
 
+// ---------- CORREO TRANSACCIONAL ----------
+function configCorreo(array $config): array
+{
+    $mail = is_array($config['mail'] ?? null) ? $config['mail'] : [];
+    $remitente = trim((string)($mail['remitente'] ?? 'no-reply@capri.mx'));
+    if (!filter_var($remitente, FILTER_VALIDATE_EMAIL)) $remitente = 'no-reply@capri.mx';
+    $responderA = trim((string)($mail['responder_a'] ?? ''));
+    if ($responderA !== '' && !filter_var($responderA, FILTER_VALIDATE_EMAIL)) $responderA = '';
+    $seguridad = strtolower(trim((string)($mail['seguridad'] ?? 'tls')));
+    if (!in_array($seguridad, ['tls', 'ssl', ''], true)) $seguridad = 'tls';
+    $puerto = (int)($mail['puerto'] ?? 587);
+    if ($puerto < 1 || $puerto > 65535) $puerto = $seguridad === 'ssl' ? 465 : 587;
+    $timeout = (int)($mail['timeout'] ?? 10);
+    if ($timeout < 3 || $timeout > 60) $timeout = 10;
+    $nombre = trim((string)($mail['remitente_nombre'] ?? 'Capri'));
+    if ($nombre === '') $nombre = 'Capri';
+    $urlBase = rtrim(trim((string)($mail['url_base'] ?? '')), '/');
+    if ($urlBase !== '' && !preg_match('#^https?://#i', $urlBase)) $urlBase = '';
+    $host = trim((string)($mail['host'] ?? ''));
+    return [
+        'habilitado' => !empty($mail['habilitado']) && $host !== '',
+        'host' => $host,
+        'puerto' => $puerto,
+        'usuario' => trim((string)($mail['usuario'] ?? '')),
+        'password' => (string)($mail['password'] ?? ''),
+        'seguridad' => $seguridad,
+        'remitente' => $remitente,
+        'remitente_nombre' => $nombre,
+        'responder_a' => $responderA,
+        'url_base' => $urlBase,
+        'archivo_log' => trim((string)($mail['archivo_log'] ?? '')),
+        'timeout' => $timeout,
+    ];
+}
+
+function urlBaseSitio(array $config): string
+{
+    $mail = is_array($config['mail'] ?? null) ? $config['mail'] : [];
+    $stripe = is_array($config['stripe'] ?? null) ? $config['stripe'] : [];
+    foreach ([$mail['url_base'] ?? '', $stripe['url_base'] ?? ''] as $candidata) {
+        $url = rtrim(trim((string)$candidata), '/');
+        if ($url !== '' && preg_match('#^https?://#i', $url)) return $url;
+    }
+    try {
+        return stripeUrlBase(['url_base' => '']);
+    } catch (Throwable $e) {
+        return 'http://127.0.0.1:8000';
+    }
+}
+
+function escaparCorreo(string $texto): string
+{
+    return htmlspecialchars($texto, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+}
+
+function codificarCabeceraCorreo(string $texto): string
+{
+    if (preg_match('/^[\x20-\x7E]*$/', $texto)) return $texto;
+    return '=?UTF-8?B?' . base64_encode($texto) . '?=';
+}
+
+function formatearMonedaCorreo(float $monto): string
+{
+    return '$' . number_format($monto, 2, '.', ',') . ' MXN';
+}
+
+function plantillaCorreo(string $titulo, string $cuerpoHtml, string $botonTexto = '', string $botonUrl = '', string $nota = ''): string
+{
+    $boton = ($botonTexto !== '' && $botonUrl !== '')
+        ? '<p style="margin:26px 0;text-align:center;"><a href="' . escaparCorreo($botonUrl) . '" style="display:inline-block;padding:13px 24px;border-radius:10px;background:#dc2626;color:#ffffff;font-weight:700;text-decoration:none;">' . escaparCorreo($botonTexto) . '</a></p>'
+        : '';
+    $notaHtml = $nota !== ''
+        ? '<p style="margin:20px 0 0;font-size:12px;line-height:1.6;color:#71717a;">' . escaparCorreo($nota) . '</p>'
+        : '';
+    return '<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' . escaparCorreo($titulo) . '</title></head>'
+        . '<body style="margin:0;padding:24px;background:#f4f4f5;font-family:Arial,Helvetica,sans-serif;color:#18181b;">'
+        . '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;margin:0 auto;background:#ffffff;border:1px solid #e4e4e7;border-radius:14px;overflow:hidden;">'
+        . '<tr><td style="padding:22px 26px;background:#111114;color:#ffffff;font-size:18px;font-weight:800;letter-spacing:.04em;">Capri <span style="font-weight:400;color:#a1a1aa;font-size:13px;">· Refacciones y Servicio</span></td></tr>'
+        . '<tr><td style="padding:26px;"><h1 style="margin:0 0 14px;font-size:22px;line-height:1.25;color:#18181b;">' . escaparCorreo($titulo) . '</h1>' . $cuerpoHtml . $boton . $notaHtml . '</td></tr>'
+        . '<tr><td style="padding:16px 26px;background:#fafafa;border-top:1px solid #e4e4e7;font-size:12px;color:#71717a;">Correo automático de Capri. No respondas a este mensaje.</td></tr>'
+        . '</table></body></html>';
+}
+
+function construirCorreo(string $deNombre, string $deCorreo, string $responderA, string $para, string $asunto, string $texto, string $html): string
+{
+    $boundary = 'capri-' . bin2hex(random_bytes(12));
+    $dominio = substr(strrchr($deCorreo, '@') ?: '@localhost', 1);
+    $cabeceras = [
+        'Date: ' . date('r'),
+        'From: ' . codificarCabeceraCorreo($deNombre) . ' <' . $deCorreo . '>',
+        'To: <' . $para . '>',
+        'Subject: ' . codificarCabeceraCorreo($asunto),
+        'Message-ID: <' . bin2hex(random_bytes(12)) . '@' . $dominio . '>',
+        'MIME-Version: 1.0',
+        'Content-Type: multipart/alternative; boundary="' . $boundary . '"',
+    ];
+    if ($responderA !== '') $cabeceras[] = 'Reply-To: <' . $responderA . '>';
+    $cuerpo = "--{$boundary}\r\n"
+        . "Content-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n"
+        . chunk_split(base64_encode($texto), 76, "\r\n") . "\r\n"
+        . "--{$boundary}\r\n"
+        . "Content-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n"
+        . chunk_split(base64_encode($html), 76, "\r\n") . "\r\n"
+        . "--{$boundary}--\r\n";
+    return implode("\r\n", $cabeceras) . "\r\n\r\n" . $cuerpo;
+}
+
+function smtpLeerRespuesta($socket, int $esperado): void
+{
+    $respuesta = '';
+    while (($linea = fgets($socket, 515)) !== false) {
+        $respuesta .= $linea;
+        if (strlen($linea) < 4 || $linea[3] === ' ') break;
+    }
+    $codigo = (int)substr($respuesta, 0, 3);
+    if ($codigo !== $esperado) {
+        throw new RuntimeException('SMTP respondió ' . trim($respuesta));
+    }
+}
+
+function smtpEnviarComando($socket, string $comando, int $esperado): void
+{
+    if (@fwrite($socket, $comando . "\r\n") === false) {
+        throw new RuntimeException('No se pudo escribir al servidor SMTP.');
+    }
+    smtpLeerRespuesta($socket, $esperado);
+}
+
+function enviarCorreo(array $config, string $para, string $asunto, string $html, string $texto = ''): bool
+{
+    $para = strtolower(trim($para));
+    $asunto = trim(str_replace(["\r", "\n"], ' ', $asunto));
+    if (!filter_var($para, FILTER_VALIDATE_EMAIL) || $asunto === '') return false;
+    $mail = configCorreo($config);
+    if ($texto === '') {
+        $texto = html_entity_decode(strip_tags(preg_replace('/<br\s*\/?>|<\/p>|<\/tr>/i', "\n", $html)), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $texto = trim(preg_replace("/\n{3,}/", "\n\n", $texto));
+    }
+    if (!$mail['habilitado']) {
+        // En desarrollo no se envía correo real: se guarda en un archivo fuera del sitio web.
+        $ruta = $mail['archivo_log'] !== '' ? $mail['archivo_log'] : rtrim(sys_get_temp_dir(), '/\\') . DIRECTORY_SEPARATOR . 'capri-correo.log';
+        $bloque = '[' . date('Y-m-d H:i:s') . "]\nPara: {$para}\nAsunto: {$asunto}\n\n{$texto}\n\n--- HTML ---\n{$html}\n\n============================================================\n";
+        $directorio = dirname($ruta);
+        if (!is_dir($directorio)) @mkdir($directorio, 0700, true);
+        if (@file_put_contents($ruta, $bloque, FILE_APPEND | LOCK_EX) === false) {
+            error_log('[Capri Mail] No se pudo escribir el correo en ' . $ruta);
+            return false;
+        }
+        return true;
+    }
+    $mensaje = construirCorreo($mail['remitente_nombre'], $mail['remitente'], $mail['responder_a'], $para, $asunto, $texto, $html);
+    $socket = null;
+    try {
+        $transporte = $mail['seguridad'] === 'ssl' ? 'ssl://' : 'tcp://';
+        $contexto = stream_context_create(['ssl' => ['verify_peer' => true, 'verify_peer_name' => true, 'peer_name' => $mail['host']]]);
+        $socket = @stream_socket_client($transporte . $mail['host'] . ':' . $mail['puerto'], $errno, $errstr, $mail['timeout'], STREAM_CLIENT_CONNECT, $contexto);
+        if (!$socket) throw new RuntimeException('No se pudo conectar al SMTP: ' . $errstr . ' (' . $errno . ')');
+        stream_set_timeout($socket, $mail['timeout']);
+        smtpLeerRespuesta($socket, 220);
+        $ehloHost = preg_replace('/[^A-Za-z0-9.\-]/', '', (string)($_SERVER['SERVER_NAME'] ?? 'localhost')) ?: 'localhost';
+        smtpEnviarComando($socket, 'EHLO ' . $ehloHost, 250);
+        if ($mail['seguridad'] === 'tls') {
+            smtpEnviarComando($socket, 'STARTTLS', 220);
+            if (!@stream_socket_enable_crypto($socket, true, STREAM_CRYPTO_METHOD_TLS_CLIENT)) {
+                throw new RuntimeException('No se pudo iniciar TLS con el servidor SMTP.');
+            }
+            smtpEnviarComando($socket, 'EHLO ' . $ehloHost, 250);
+        }
+        if ($mail['usuario'] !== '') {
+            smtpEnviarComando($socket, 'AUTH LOGIN', 334);
+            smtpEnviarComando($socket, base64_encode($mail['usuario']), 334);
+            smtpEnviarComando($socket, base64_encode($mail['password']), 235);
+        }
+        smtpEnviarComando($socket, 'MAIL FROM:<' . $mail['remitente'] . '>', 250);
+        smtpEnviarComando($socket, 'RCPT TO:<' . $para . '>', 250);
+        smtpEnviarComando($socket, 'DATA', 354);
+        $mensajeDot = preg_replace('/^\./m', '..', $mensaje);
+        if (@fwrite($socket, $mensajeDot . "\r\n.\r\n") === false) {
+            throw new RuntimeException('No se pudo enviar el mensaje al servidor SMTP.');
+        }
+        smtpLeerRespuesta($socket, 250);
+        @fwrite($socket, "QUIT\r\n");
+        fclose($socket);
+        return true;
+    } catch (Throwable $e) {
+        if (is_resource($socket)) @fclose($socket);
+        error_log('[Capri Mail] No se pudo enviar el correo a ' . $para . ': ' . $e->getMessage());
+        return false;
+    }
+}
+
+function enviarCorreoPedido(array $config, array $pedido, bool $actualizacion = false): void
+{
+    $para = trim((string)($pedido['correo'] ?? ''));
+    if (!filter_var($para, FILTER_VALIDATE_EMAIL)) return;
+    $estado = strtoupper((string)($pedido['estado'] ?? 'PENDIENTE'));
+    $folio = (string)($pedido['id'] ?? '');
+    $cliente = trim((string)($pedido['cliente'] ?? '')) ?: 'cliente';
+    $asuntos = [
+        'PENDIENTE' => $actualizacion ? "Tu pedido {$folio} sigue pendiente · Capri" : "Pedido {$folio} registrado · Capri",
+        'CONFIRMADO' => $actualizacion ? "Tu pedido {$folio} fue confirmado · Capri" : "Pedido {$folio} confirmado · Capri",
+        'FACTURADO' => "Pedido {$folio} facturado · Capri",
+        'ENTREGADO' => "Pedido {$folio} entregado · Capri",
+        'CANCELADO' => "Pedido {$folio} cancelado · Capri",
+    ];
+    $asunto = $asuntos[$estado] ?? "Actualización de tu pedido {$folio} · Capri";
+    $mensajes = [
+        'PENDIENTE' => 'Recibimos tu pedido y quedó pendiente de confirmación por Capri. Te contactaremos para coordinar el pago y la entrega.',
+        'CONFIRMADO' => 'Tu pedido fue confirmado. Prepararemos los productos para la entrega.',
+        'FACTURADO' => 'Tu pedido fue facturado.',
+        'ENTREGADO' => 'Tu pedido fue marcado como entregado. Gracias por comprar en Capri.',
+        'CANCELADO' => 'Tu pedido fue cancelado. Si tienes dudas, contáctanos.',
+    ];
+    $mensaje = $mensajes[$estado] ?? 'Tu pedido tuvo una actualización de estado.';
+    $filas = '';
+    $textoItems = '';
+    foreach (($pedido['items'] ?? []) as $item) {
+        if (!is_array($item)) continue;
+        $nombre = (string)($item['nombre'] ?? $item['id'] ?? '');
+        $cantidad = (int)($item['cantidad'] ?? 0);
+        $importe = (float)($item['importe'] ?? 0);
+        $filas .= '<tr><td style="padding:8px 0;border-bottom:1px solid #f4f4f5;">' . escaparCorreo($nombre) . ' × ' . $cantidad . '</td><td style="padding:8px 0;border-bottom:1px solid #f4f4f5;text-align:right;white-space:nowrap;">' . escaparCorreo(formatearMonedaCorreo($importe)) . '</td></tr>';
+        $textoItems .= $nombre . ' x' . $cantidad . ' - ' . formatearMonedaCorreo($importe) . "\n";
+    }
+    $subtotal = (float)($pedido['subtotal'] ?? 0);
+    $iva = (float)($pedido['iva'] ?? 0);
+    $total = (float)($pedido['total'] ?? 0);
+    $fechaEntrega = trim((string)($pedido['fechaEntrega'] ?? ''));
+    $metodoPago = trim((string)($pedido['metodoPago'] ?? ''));
+    $cuerpo = '<p style="margin:0 0 14px;font-size:15px;line-height:1.6;color:#3f3f46;">Hola ' . escaparCorreo($cliente) . ',</p>'
+        . '<p style="margin:0 0 18px;font-size:15px;line-height:1.6;color:#3f3f46;">' . escaparCorreo($mensaje) . '</p>'
+        . '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:0 0 16px;font-size:14px;color:#18181b;">'
+        . '<tr><td style="padding:4px 0;color:#71717a;">Folio</td><td style="padding:4px 0;text-align:right;font-weight:700;">' . escaparCorreo($folio) . '</td></tr>'
+        . '<tr><td style="padding:4px 0;color:#71717a;">Estado</td><td style="padding:4px 0;text-align:right;font-weight:700;">' . escaparCorreo($estado) . '</td></tr>'
+        . '<tr><td style="padding:4px 0;color:#71717a;">Método de pago</td><td style="padding:4px 0;text-align:right;">' . escaparCorreo($metodoPago) . '</td></tr>'
+        . ($fechaEntrega !== '' ? '<tr><td style="padding:4px 0;color:#71717a;">Fecha de entrega</td><td style="padding:4px 0;text-align:right;">' . escaparCorreo($fechaEntrega) . '</td></tr>' : '')
+        . '</table>'
+        . ($filas !== '' ? '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:0 0 14px;font-size:14px;color:#18181b;">' . $filas . '</table>' : '')
+        . '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="font-size:14px;color:#18181b;">'
+        . '<tr><td style="padding:3px 0;color:#71717a;">Subtotal</td><td style="padding:3px 0;text-align:right;">' . escaparCorreo(formatearMonedaCorreo($subtotal)) . '</td></tr>'
+        . '<tr><td style="padding:3px 0;color:#71717a;">IVA</td><td style="padding:3px 0;text-align:right;">' . escaparCorreo(formatearMonedaCorreo($iva)) . '</td></tr>'
+        . '<tr><td style="padding:8px 0 0;font-weight:700;">Total</td><td style="padding:8px 0 0;text-align:right;font-weight:700;color:#dc2626;">' . escaparCorreo(formatearMonedaCorreo($total)) . '</td></tr>'
+        . '</table>';
+    $url = urlBaseSitio($config) . '/index.html?pedidos=1';
+    $html = plantillaCorreo($asunto, $cuerpo, 'Ver mis pedidos', $url, 'Consulta el estado de tus pedidos iniciando sesión en Capri.');
+    $texto = "Hola {$cliente},\n\n{$mensaje}\n\nFolio: {$folio}\nEstado: {$estado}\nMétodo de pago: {$metodoPago}\n"
+        . ($fechaEntrega !== '' ? "Fecha de entrega: {$fechaEntrega}\n" : '')
+        . "\n{$textoItems}\nSubtotal: " . formatearMonedaCorreo($subtotal)
+        . "\nIVA: " . formatearMonedaCorreo($iva)
+        . "\nTotal: " . formatearMonedaCorreo($total)
+        . "\n\nConsulta tus pedidos en: {$url}";
+    enviarCorreo($config, $para, $asunto, $html, $texto);
+}
+
 function mapPago(array $p): array
 {
     return [
@@ -1038,6 +1292,122 @@ try {
         responder(200, ['ok' => true, 'csrfToken' => csrfToken()]);
     }
 
+    if ($method === 'POST' && $route === 'password/recuperar') {
+        $input = obtenerJson();
+        $email = strtolower(trim((string)($input['correo'] ?? '')));
+        if ($email === '' || !filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($email) > 100) {
+            responder(422, ['error' => 'Escribe un correo electrónico válido.']);
+        }
+        $ip = ipCliente();
+        try {
+            $porIp = $pdo->prepare('SELECT COUNT(*) FROM RECUPERACION_PASSWORD WHERE IP_SOLICITUD = ? AND FECHA_CREACION >= (NOW() - INTERVAL 15 MINUTE)');
+            $porIp->execute([$ip]);
+            if ((int)$porIp->fetchColumn() >= 5) {
+                header('Retry-After: 900');
+                responder(429, ['error' => 'Se solicitaron demasiados enlaces de recuperación. Espera unos minutos antes de intentarlo de nuevo.']);
+            }
+            $stmt = $pdo->prepare("SELECT U.ID_USUARIO, COALESCE(NULLIF(C.NOMBRE_CLIENTE, ''), U.NOMBRE_USUARIO) AS NOMBRE, COALESCE(NULLIF(C.CORREO_CLIENTE, ''), U.NOMBRE_USUARIO) AS CORREO
+                FROM USUARIOS U
+                LEFT JOIN CLIENTES C ON C.ID_CLIENTE = U.ID_CLIENTE
+                WHERE U.ROL = 'CLIENTE' AND U.ESTADO = 1
+                  AND (LOWER(COALESCE(C.CORREO_CLIENTE, '')) = ? OR LOWER(U.NOMBRE_USUARIO) = ?)
+                LIMIT 1");
+            $stmt->execute([$email, $email]);
+            $cuenta = $stmt->fetch();
+        } catch (PDOException $e) {
+            error_log('[Capri API] Recuperación de contraseña no disponible: ' . $e->getMessage());
+            responder(503, ['error' => 'El servicio de recuperación de contraseña no está disponible. Aplica la migración 010_recuperacion_password.sql.']);
+        }
+        if ($cuenta) {
+            $userId = (int)$cuenta['ID_USUARIO'];
+            $porUsuario = $pdo->prepare('SELECT COUNT(*) FROM RECUPERACION_PASSWORD WHERE ID_USUARIO = ? AND FECHA_CREACION >= (NOW() - INTERVAL 10 MINUTE)');
+            $porUsuario->execute([$userId]);
+            if ((int)$porUsuario->fetchColumn() < 3) {
+                $token = bin2hex(random_bytes(32));
+                $tokenHash = hash('sha256', $token);
+                $pdo->beginTransaction();
+                try {
+                    $pdo->prepare('UPDATE RECUPERACION_PASSWORD SET FECHA_USO = NOW() WHERE ID_USUARIO = ? AND FECHA_USO IS NULL')->execute([$userId]);
+                    $pdo->prepare('INSERT INTO RECUPERACION_PASSWORD (ID_USUARIO, TOKEN_HASH, IP_SOLICITUD, FECHA_EXPIRACION) VALUES (?, ?, ?, (NOW() + INTERVAL 30 MINUTE))')
+                        ->execute([$userId, $tokenHash, $ip]);
+                    $pdo->commit();
+                } catch (Throwable $e) {
+                    if ($pdo->inTransaction()) $pdo->rollBack();
+                    error_log('[Capri API] No se pudo crear el token de recuperación: ' . $e->getMessage());
+                    $token = '';
+                }
+                if ($token !== '') {
+                    $enlace = urlBaseSitio($config) . '/index.html?recuperar=1&token=' . rawurlencode($token);
+                    $nombre = trim((string)($cuenta['NOMBRE'] ?? '')) ?: 'cliente';
+                    $cuerpo = '<p style="margin:0 0 14px;font-size:15px;line-height:1.6;color:#3f3f46;">Hola ' . escaparCorreo($nombre) . ',</p>'
+                        . '<p style="margin:0 0 14px;font-size:15px;line-height:1.6;color:#3f3f46;">Recibimos una solicitud para restablecer la contraseña de tu cuenta Capri.</p>'
+                        . '<p style="margin:0 0 14px;font-size:15px;line-height:1.6;color:#3f3f46;">El enlace es válido durante 30 minutos y solo puede usarse una vez. Si no solicitaste este cambio, ignora este correo.</p>';
+                    $html = plantillaCorreo('Restablece tu contraseña', $cuerpo, 'Crear nueva contraseña', $enlace, 'Por seguridad, no compartas este enlace con nadie.');
+                    $texto = "Hola {$nombre},\n\nRecibimos una solicitud para restablecer la contraseña de tu cuenta Capri.\n\nAbre este enlace para crear una nueva contraseña (válido 30 minutos y un solo uso):\n{$enlace}\n\nSi no solicitaste este cambio, ignora este correo.";
+                    enviarCorreo($config, (string)$cuenta['CORREO'], 'Restablece tu contraseña · Capri', $html, $texto);
+                }
+            }
+            if (random_int(1, 20) === 1) {
+                try {
+                    $pdo->exec('DELETE FROM RECUPERACION_PASSWORD WHERE FECHA_EXPIRACION < (NOW() - INTERVAL 1 DAY) OR FECHA_USO < (NOW() - INTERVAL 7 DAY)');
+                } catch (PDOException $e) {
+                    error_log('[Capri API] No se pudieron limpiar tokens de recuperación antiguos: ' . $e->getMessage());
+                }
+            }
+        }
+        responder(200, ['ok' => true, 'mensaje' => 'Si el correo está registrado, recibirás un enlace para restablecer tu contraseña.']);
+    }
+
+    if ($method === 'POST' && $route === 'password/restablecer') {
+        $input = obtenerJson();
+        $token = strtolower(trim((string)($input['token'] ?? '')));
+        $password = (string)($input['password'] ?? '');
+        if (!preg_match('/^[a-f0-9]{64}$/', $token)) {
+            responder(422, ['error' => 'El enlace de recuperación no es válido o ya expiró. Solicita uno nuevo.']);
+        }
+        if (strlen($password) < 8) responder(422, ['error' => 'La nueva contraseña debe tener al menos 8 caracteres.']);
+        if (strlen($password) > 200) responder(422, ['error' => 'La nueva contraseña es demasiado larga.']);
+        $tokenHash = hash('sha256', $token);
+        try {
+            $pdo->beginTransaction();
+            $stmt = $pdo->prepare('SELECT R.ID_RECUPERACION, R.ID_USUARIO FROM RECUPERACION_PASSWORD R INNER JOIN USUARIOS U ON U.ID_USUARIO = R.ID_USUARIO AND U.ESTADO = 1 WHERE R.TOKEN_HASH = ? AND R.FECHA_USO IS NULL AND R.FECHA_EXPIRACION >= NOW() LIMIT 1 FOR UPDATE');
+            $stmt->execute([$tokenHash]);
+            $registro = $stmt->fetch();
+            if (!$registro) {
+                $pdo->rollBack();
+                responder(422, ['error' => 'El enlace de recuperación no es válido o ya expiró. Solicita uno nuevo.']);
+            }
+            $userId = (int)$registro['ID_USUARIO'];
+            $actualizar = $pdo->prepare('UPDATE USUARIOS SET PASSWORD_HASH = ? WHERE ID_USUARIO = ? AND ESTADO = 1');
+            $actualizar->execute([password_hash($password, PASSWORD_DEFAULT), $userId]);
+            if ($actualizar->rowCount() !== 1) {
+                $pdo->rollBack();
+                responder(422, ['error' => 'El enlace de recuperación no es válido o ya expiró. Solicita uno nuevo.']);
+            }
+            $pdo->prepare('UPDATE RECUPERACION_PASSWORD SET FECHA_USO = NOW() WHERE ID_USUARIO = ? AND FECHA_USO IS NULL')
+                ->execute([$userId]);
+            $pdo->commit();
+        } catch (PDOException $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            error_log('[Capri API] Restablecer contraseña no disponible: ' . $e->getMessage());
+            responder(503, ['error' => 'El servicio de recuperación de contraseña no está disponible. Aplica la migración 010_recuperacion_password.sql.']);
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            throw $e;
+        }
+        try {
+            $nombreUsuario = $pdo->prepare('SELECT NOMBRE_USUARIO FROM USUARIOS WHERE ID_USUARIO = ? LIMIT 1');
+            $nombreUsuario->execute([$userId]);
+            $usuarioNombre = strtolower((string)$nombreUsuario->fetchColumn());
+            if ($usuarioNombre !== '') {
+                $pdo->prepare('DELETE FROM INTENTOS_LOGIN WHERE USUARIO = ? AND EXITOSO = 0')->execute([$usuarioNombre]);
+            }
+        } catch (PDOException $e) {
+            error_log('[Capri API] No se pudieron limpiar intentos fallidos tras recuperar contraseña: ' . $e->getMessage());
+        }
+        responder(200, ['ok' => true, 'mensaje' => 'Tu contraseña se actualizó correctamente. Ya puedes iniciar sesión.']);
+    }
+
     // ---------- CATÁLOGOS ----------
     if ($method === 'GET' && $route === 'contenido-index') {
         $stmt = $pdo->query('SELECT CLAVE, VALOR FROM CONTENIDO_INDEX');
@@ -1373,28 +1743,32 @@ try {
             responder(422, ['error' => 'El método de pago seleccionado no está disponible.']);
         }
 
-        $sesionPago = trim((string)($input['sesionPago'] ?? ''));
-        if (!preg_match('/^cs_[A-Za-z0-9_]{5,240}$/', $sesionPago)) {
-            responder(402, ['error' => 'El pago debe confirmarse antes de generar el pedido.']);
-        }
         $stripe = stripeConfig($config);
-        if (!$stripe) responder(503, ['error' => 'El pago en línea no está disponible por el momento.']);
-        try {
-            $sesionStripe = stripeSolicitud($stripe, 'GET', '/v1/checkout/sessions/' . rawurlencode($sesionPago));
-        } catch (Throwable $e) {
-            responder(502, ['error' => 'No se pudo verificar el pago con Stripe.']);
+        $pagoEnLinea = $stripe !== null;
+        $sesionPago = trim((string)($input['sesionPago'] ?? ''));
+        $sesionStripe = [];
+        $montoStripe = null;
+        if ($pagoEnLinea) {
+            if (!preg_match('/^cs_[A-Za-z0-9_]{5,240}$/', $sesionPago)) {
+                responder(402, ['error' => 'El pago debe confirmarse antes de generar el pedido.']);
+            }
+            try {
+                $sesionStripe = stripeSolicitud($stripe, 'GET', '/v1/checkout/sessions/' . rawurlencode($sesionPago));
+            } catch (Throwable $e) {
+                responder(502, ['error' => 'No se pudo verificar el pago con Stripe.']);
+            }
+            $paymentStatus = strtolower(trim((string)($sesionStripe['payment_status'] ?? '')));
+            if (!in_array($paymentStatus, ['paid', 'no_payment_required'], true)) {
+                responder(402, ['error' => 'El pago todavía no fue confirmado. El pedido no fue generado.']);
+            }
+            if (strtolower(trim((string)($sesionStripe['currency'] ?? ''))) !== strtolower($stripe['moneda'])) {
+                responder(402, ['error' => 'La moneda del pago no coincide con la compra.']);
+            }
+            $montoStripe = isset($sesionStripe['amount_total']) ? (int)$sesionStripe['amount_total'] : -1;
+            $duplicate = $pdo->prepare("SELECT ID_PAGO FROM PAGOS WHERE ID_SESION = ? LIMIT 1");
+            $duplicate->execute([$sesionPago]);
+            if ($duplicate->fetchColumn()) responder(409, ['error' => 'Este pago ya fue utilizado para generar un pedido.']);
         }
-        $paymentStatus = strtolower(trim((string)($sesionStripe['payment_status'] ?? '')));
-        if (!in_array($paymentStatus, ['paid', 'no_payment_required'], true)) {
-            responder(402, ['error' => 'El pago todavía no fue confirmado. El pedido no fue generado.']);
-        }
-        if (strtolower(trim((string)($sesionStripe['currency'] ?? ''))) !== strtolower($stripe['moneda'])) {
-            responder(402, ['error' => 'La moneda del pago no coincide con la compra.']);
-        }
-        $montoStripe = isset($sesionStripe['amount_total']) ? (int)$sesionStripe['amount_total'] : -1;
-        $duplicate = $pdo->prepare("SELECT ID_PAGO FROM PAGOS WHERE ID_SESION = ? LIMIT 1");
-        $duplicate->execute([$sesionPago]);
-        if ($duplicate->fetchColumn()) responder(409, ['error' => 'Este pago ya fue utilizado para generar un pedido.']);
 
         $pdo->beginTransaction();
         try {
@@ -1456,23 +1830,25 @@ try {
                 ];
             }
             $totalPedido = round($subtotal * 1.16, 2);
-            $montoPedido = (int)round($totalPedido * 100);
-            if ($montoStripe !== $montoPedido) {
-                throw new DomainException('El monto pagado no coincide con el importe actual del pedido.');
+            if ($pagoEnLinea) {
+                $montoPedido = (int)round($totalPedido * 100);
+                if ($montoStripe !== $montoPedido) {
+                    throw new DomainException('El monto pagado no coincide con el importe actual del pedido.');
+                }
+                descontarStockPedido($pdo, $orderId);
+                $pdo->prepare("UPDATE PEDIDOS SET ESTADO_PEDIDO = 'CONFIRMADO', FECHA_CONFIRMACION = NOW() WHERE ID_PEDIDO = ?")->execute([$orderId]);
+                $intentoPago = $sesionStripe['payment_intent'] ?? '';
+                if (is_array($intentoPago)) $intentoPago = $intentoPago['id'] ?? '';
+                $insertPago = $pdo->prepare("INSERT INTO PAGOS (ID_PEDIDO, PROVEEDOR, ID_SESION, ID_INTENTO_PAGO, ESTADO, MONTO, MONEDA, URL_PAGO, FECHA_PAGO, DETALLE)
+                    VALUES (?, 'STRIPE', ?, ?, 'PAGADO', ?, ?, NULL, NOW(), 'Pago confirmado por Stripe antes de generar el pedido')");
+                $insertPago->execute([
+                    $orderId,
+                    $sesionPago,
+                    $intentoPago !== '' ? substr((string)$intentoPago, 0, 255) : null,
+                    $totalPedido,
+                    strtoupper($stripe['moneda']),
+                ]);
             }
-            descontarStockPedido($pdo, $orderId);
-            $pdo->prepare("UPDATE PEDIDOS SET ESTADO_PEDIDO = 'CONFIRMADO', FECHA_CONFIRMACION = NOW() WHERE ID_PEDIDO = ?")->execute([$orderId]);
-            $intentoPago = $sesionStripe['payment_intent'] ?? '';
-            if (is_array($intentoPago)) $intentoPago = $intentoPago['id'] ?? '';
-            $insertPago = $pdo->prepare("INSERT INTO PAGOS (ID_PEDIDO, PROVEEDOR, ID_SESION, ID_INTENTO_PAGO, ESTADO, MONTO, MONEDA, URL_PAGO, FECHA_PAGO, DETALLE)
-                VALUES (?, 'STRIPE', ?, ?, 'PAGADO', ?, ?, NULL, NOW(), 'Pago confirmado por Stripe antes de generar el pedido')");
-            $insertPago->execute([
-                $orderId,
-                $sesionPago,
-                $intentoPago !== '' ? substr((string)$intentoPago, 0, 255) : null,
-                $totalPedido,
-                strtoupper($stripe['moneda']),
-            ]);
             $pdo->commit();
         } catch (Throwable $e) {
             if ($pdo->inTransaction()) $pdo->rollBack();
@@ -1482,14 +1858,25 @@ try {
             throw $e;
         }
 
-        responder(201, ['pedido' => [
+        $pedidoRespuesta = [
             'id' => folioPedido($orderId), 'idInterno' => $orderId, 'fecha' => date('Y-m-d'), 'cliente' => $name, 'rfc' => $rfc,
             'correo' => $email, 'telefono' => $phone, 'direccion' => $address,
             'metodoPago' => $methodName, 'fechaEntrega' => $fechaEntrega ?: date('Y-m-d'),
             'observaciones' => $obs, 'subtotal' => round($subtotal, 2),
             'iva' => round($subtotal * .16, 2), 'total' => round($subtotal * 1.16, 2), 'facturado' => false,
-            'facturaId' => '', 'estado' => 'CONFIRMADO', 'pagoEstado' => 'PAGADO', 'pagoProveedor' => 'STRIPE', 'pagoFecha' => date('Y-m-d H:i'), 'items' => $pedidoItems,
-        ]]);
+            'facturaId' => '', 'estado' => $pagoEnLinea ? 'CONFIRMADO' : 'PENDIENTE', 'items' => $pedidoItems,
+        ];
+        if ($pagoEnLinea) {
+            $pedidoRespuesta['pagoEstado'] = 'PAGADO';
+            $pedidoRespuesta['pagoProveedor'] = 'STRIPE';
+            $pedidoRespuesta['pagoFecha'] = date('Y-m-d H:i');
+        }
+        try {
+            enviarCorreoPedido($config, $pedidoRespuesta);
+        } catch (Throwable $e) {
+            error_log('[Capri API] No se pudo enviar el correo del pedido ' . $pedidoRespuesta['id'] . ': ' . $e->getMessage());
+        }
+        responder(201, ['pedido' => $pedidoRespuesta]);
     }
 
     if ($method === 'PATCH' && $route === 'pedidos') {
@@ -1568,6 +1955,13 @@ try {
         $row = obtenerPedidoPorId($pdo, $pedidoId);
         if (!$row) responder(404, ['error' => 'El pedido no existe.']);
         $pedidoActualizado = agregarPagoPedidos($pdo, agregarDetallePedidos($pdo, [mapPedido($row)]))[0];
+        if ($estado !== $estadoActual) {
+            try {
+                enviarCorreoPedido($config, $pedidoActualizado, true);
+            } catch (Throwable $e) {
+                error_log('[Capri API] No se pudo enviar el correo de cambio de estado del pedido ' . $pedidoActualizado['id'] . ': ' . $e->getMessage());
+            }
+        }
         responder(200, ['pedido' => $pedidoActualizado]);
     }
 

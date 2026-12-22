@@ -29,4 +29,27 @@ return [
         // En producción no lo definas: se usa https://api.stripe.com.
         // 'api_base' => 'http://127.0.0.1:8091',
     ],
+    // Correo transaccional (recuperación de contraseña y avisos de pedidos).
+    // Con 'habilitado' en false los correos no se envían: se escriben en archivo_log
+    // (útil en desarrollo). Para enviarlos, configura un servidor SMTP y activa habilitado.
+    'mail' => [
+        'habilitado' => false,
+        'host' => '',
+        'puerto' => 587,
+        'usuario' => '',
+        'password' => '',
+        // 'tls' usa STARTTLS (normalmente puerto 587), 'ssl' usa TLS directo (puerto 465).
+        // Usa '' solo con un servidor SMTP local sin cifrar.
+        'seguridad' => 'tls',
+        'remitente' => 'no-reply@capri.mx',
+        'remitente_nombre' => 'Capri',
+        'responder_a' => '',
+        // URL pública del sitio sin diagonal final. Si queda vacía se usa stripe.url_base
+        // o se deduce del dominio de la solicitud.
+        'url_base' => '',
+        // Archivo donde se registran los correos cuando 'habilitado' es false.
+        // Si queda vacío se usa el directorio temporal del sistema.
+        'archivo_log' => '',
+        'timeout' => 10,
+    ],
 ];

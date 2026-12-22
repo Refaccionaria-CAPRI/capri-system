@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Aviso de privacidad | Capri</title>
+<link rel="stylesheet" href="../css/styles.css">
+</head>
+<body class="info-page">
+<header>
+  <a class="brand" href="../index.html#inicio" aria-label="Capri, ir al inicio"><img class="brand-logo" src="../assets/logo-capri.png" data-logo-light="../assets/logo-capri.png" data-logo-dark="../assets/logo-capri-dark.png" alt="Capri Refacciones y Servicio"></a>
+  <nav class="main-nav" aria-label="Navegación principal"><a href="../index.html#inicio">Inicio</a><a href="catalogo.html">Catálogo</a><a href="nosotros.html">Nosotros</a><a href="contacto.html">Contacto</a></nav>
+  <div class="header-right"><button id="theme-toggle" class="theme-toggle" type="button" onclick="toggleTheme()" aria-label="Cambiar tema">☾</button><button class="cart-btn" type="button" onclick="abrirCarrito()">🛒 Carrito <span id="cart-count" class="cart-count">0</span></button><button id="btn-acceso-admin" class="btn-header" type="button" onclick="navegarInicioSesion()">Inicio de sesión</button><button id="btn-cuenta" class="account-trigger hidden" type="button" onclick="navegarInicioSesion()"><span id="account-trigger-avatar" class="account-avatar account-avatar-small">C</span><span id="account-trigger-name">Mi cuenta</span><span aria-hidden="true">⌄</span></button></div>
+</header>
+<nav class="mobile-bottom-nav" aria-label="Navegación rápida"><button type="button" onclick="navegarInicio()"><span>⌂</span><small>Inicio</small></button><button type="button" onclick="navegarCatalogo()"><span>▦</span><small>Catálogo</small></button><button class="mobile-cart" type="button" onclick="abrirCarrito()"><span>🛒</span><small>Carrito</small><b id="mobile-cart-count">0</b></button><button type="button" onclick="navegarContacto()"><span>✉</span><small>Contacto</small></button><button id="mobile-account-button" type="button" onclick="navegarInicioSesion()"><span>♡</span><small>Iniciar sesión</small></button></nav>
+<button id="mobile-theme-toggle" class="mobile-theme-toggle" type="button" onclick="toggleTheme()" aria-label="Cambiar tema">☾</button>
+
+<div id="carrito-overlay" class="cart-overlay hidden" onclick="cerrarCarritoSiFondo(event)">
+  <aside class="cart-drawer" role="dialog" aria-modal="true" aria-labelledby="cart-drawer-title">
+    <div class="cart-drawer-header"><div><span class="cart-drawer-kicker">TU COMPRA</span><h2 id="cart-drawer-title">Carrito</h2></div><button class="cart-drawer-close" type="button" aria-label="Cerrar carrito" onclick="cerrarCarrito()">&times;</button></div>
+    <div id="carrito-preview-lista" class="cart-drawer-content"></div>
+    <div class="cart-drawer-actions"><a class="btn btn-primary" href="carrito.html">Continuar y pagar</a><button class="btn btn-outline" type="button" onclick="cerrarCarrito()">Seguir comprando</button></div>
+  </aside>
+</div>
+<main class="info-page-main legal-page">
+  <section class="info-hero">
+    <span class="home-kicker">CAPRI · INFORMACIÓN LEGAL</span>
+    <h1>Aviso de privacidad</h1>
+    <p>Conoce qué datos personales recabamos en el sitio y la tienda en línea de Capri, para qué los utilizamos y cómo puedes ejercer tus derechos.</p>
+    <span class="legal-updated">Última actualización: diciembre de 2026</span>
+  </section>
+  <section class="info-content-section">
+    <h2>1. Responsable de tus datos personales</h2>
+    <p>Capri Refacciones y Servicio (en adelante, «Capri») es responsable del tratamiento de los datos personales que proporcionas a través de este sitio web, del catálogo en línea, del registro de pedidos y de los canales de contacto publicados en la página. Para cualquier duda sobre este aviso puedes comunicarte por WhatsApp al +52 56 3590 9090 o mediante el formulario de contacto del sitio.</p>
+
+    <h2>2. Datos personales que recabamos</h2>
+    <p>Cuando creas una cuenta, realizas un pedido, solicitas una factura o nos contactas, podemos recabar:</p>
+    <ul>
+      <li>Datos de identificación y contacto: nombre o razón social, correo electrónico, teléfono y dirección de envío.</li>
+      <li>Datos fiscales: RFC y, en su caso, datos necesarios para la elaboración de comprobantes internos de facturación.</li>
+      <li>Datos de tu cuenta: correo de acceso y contraseña almacenada únicamente como hash irreversible.</li>
+      <li>Datos de compra: productos seleccionados, cantidades, importes, método de pago elegido, fecha de entrega y observaciones del pedido.</li>
+      <li>Datos técnicos: dirección IP, fecha y hora de las solicitudes, intentos de inicio de sesión y registros de seguridad necesarios para proteger el servicio.</li>
+    </ul>
+    <p>No solicitamos ni almacenamos números de tarjeta, códigos de seguridad ni contraseñas de banca en línea. Cuando el pago en línea está habilitado, los datos de tarjeta se capturan directamente en la plataforma segura de Stripe, que los procesa conforme a sus propias políticas.</p>
+
+    <h2>3. Finalidades del tratamiento</h2>
+    <p>Utilizamos tus datos personales para las siguientes finalidades primarias, necesarias para prestar el servicio:</p>
+    <ul>
+      <li>Crear y administrar tu cuenta de cliente y permitirte consultar tus pedidos.</li>
+      <li>Registrar, confirmar, preparar, entregar y dar seguimiento a tus pedidos.</li>
+      <li>Procesar pagos en línea cuando este servicio esté disponible y conciliar los pagos con tu pedido.</li>
+      <li>Enviarte correos transaccionales sobre el registro de tu pedido, cambios de estado y recuperación de contraseña.</li>
+      <li>Atender solicitudes de contacto, aclaraciones, facturación interna y ejercicio de derechos.</li>
+      <li>Prevenir fraudes y mantener la seguridad del sitio y de las cuentas.</li>
+    </ul>
+    <p>No utilizamos tus datos para finalidades secundarias como publicidad o prospección comercial sin tu consentimiento. Si en el futuro incorporamos esas finalidades, te pediremos tu consentimiento y podrás oponerte.</p>
+
+    <h2>4. Transferencias y encargados del tratamiento</h2>
+    <p>Para operar el sitio podemos compartir la información estrictamente necesaria con proveedores que actúan como encargados del tratamiento, por ejemplo el proveedor de pagos en línea (Stripe), servicios de alojamiento y correo electrónico, y empresas de mensajería para la entrega de productos. También podemos divulgarla cuando lo solicite una autoridad competente conforme a la legislación aplicable. No vendemos tus datos personales.</p>
+
+    <h2>5. Conservación de la información</h2>
+    <p>Conservamos tus datos durante el tiempo necesario para atender la relación comercial, cumplir obligaciones legales y mantener registros de pedidos, pagos y facturación interna. Los enlaces de recuperación de contraseña tienen una vigencia de 30 minutos y solo pueden utilizarse una vez. Los registros de intentos de inicio de sesión se conservan por periodos limitados con fines de seguridad.</p>
+
+    <h2>6. Almacenamiento local en tu navegador</h2>
+    <p>El sitio utiliza el almacenamiento local y de sesión del navegador para conservar el carrito de compras, tu preferencia de tema claro u oscuro, la foto de perfil que elijas y ciertos datos temporales del proceso de pago. Esta información permanece en tu dispositivo y puedes eliminarla borrando los datos del sitio desde tu navegador.</p>
+
+    <h2>7. Derechos ARCO y revocación del consentimiento</h2>
+    <p>En cualquier momento puedes solicitar el acceso, rectificación, cancelación u oposición al tratamiento de tus datos personales (derechos ARCO), así como revocar el consentimiento que nos hayas otorgado. Para ello, comunícate por WhatsApp al +52 56 3590 9090 o a través del formulario de contacto del sitio, indicando tu nombre, correo electrónico y la solicitud concreta. Podemos pedirte información adicional para verificar tu identidad antes de atender la solicitud.</p>
+    <p>También puedes actualizar algunos de tus datos de contacto directamente desde tu cuenta en la sección «Mi perfil».</p>
+
+    <h2>8. Medidas de seguridad</h2>
+    <p>Implementamos medidas administrativas y técnicas razonables para proteger tus datos, como contraseñas con hash, sesiones con cookies HttpOnly y SameSite, validación de solicitudes mediante token CSRF, límites de intentos de inicio de sesión y uso de conexiones cifradas cuando el sitio se publica con HTTPS. Ningún sistema es completamente infalible, por lo que te recomendamos usar una contraseña única y no compartirla.</p>
+
+    <h2>9. Cambios a este aviso</h2>
+    <p>Podemos actualizar este aviso de privacidad para reflejar cambios en nuestras operaciones o en la legislación aplicable. La versión vigente estará siempre disponible en esta página, con la fecha de última actualización indicada al inicio.</p>
+
+    <p>Consulta también nuestros <a href="terminos.html">Términos y condiciones</a>.</p>
+  </section>
+</main>
+<footer class="site-footer"><p>© Capri. <a href="contacto.html">Contacto</a> · <a href="nosotros.html">Sobre nosotros</a> · <a href="terminos.html">Términos y condiciones</a> · <a href="../index.html#inicio">Inicio</a></p></footer>
+<button id="cart-fab" class="cart-fab" type="button" onclick="abrirCarrito()" aria-label="Abrir carrito" title="Abrir carrito"><span aria-hidden="true">🛒</span><b id="cart-fab-count">0</b></button>
+<script src="../js/app.js"></script>
+</body>
+</html>
