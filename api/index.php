@@ -388,6 +388,110 @@ function configCorreo(array $config): array
     ];
 }
 
+function configRecaptcha(array $config): array
+{
+    $recaptcha = is_array($config['recaptcha'] ?? null) ? $config['recaptcha'] : [];
+    $siteKey = trim((string)($recaptcha['site_key'] ?? ''));
+    $secretKey = trim((string)($recaptcha['secret_key'] ?? ''));
+    $dominios = array_values(array_filter(array_map(
+        static fn($dominio): string => strtolower(trim((string)$dominio)),
+        is_array($recaptcha['dominios'] ?? null) ? $recaptcha['dominios'] : []
+    ), static fn(string $dominio): bool => $dominio !== ''));
+    return [
+        'habilitado' => !empty($recaptcha['habilitado']) && $siteKey !== '' && $secretKey !== '' && $dominios !== [],
+        'site_key' => $siteKey,
+        'secret_key' => $secretKey,
+        'dominios' => $dominios,
+    ];
+}
+
+function verificarRecaptcha(array $config, string $token, string $ip): void
+{
+    $recaptcha = configRecaptcha($config);
+    if (!$recaptcha['habilitado']) {
+        responder(503, ['error' => 'Google reCAPTCHA no está configurado. Completa la configuración local del servidor.']);
+    }
+    if ($token === '' || strlen($token) > 4096) {
+        responder(422, ['error' => 'Completa la verificación reCAPTCHA antes de continuar.']);
+    }
+    if (!function_exists('curl_init')) {
+        error_log('[Capri API] reCAPTCHA requiere la extensión cURL de PHP.');
+        responder(503, ['error' => 'La verificación de seguridad no está disponible en este servidor.']);
+    }
+
+    $ch = curl_init('https://www.google.com/recaptcha/api/siteverify');
+    if ($ch === false) {
+        responder(503, ['error' => 'No se pudo iniciar la verificación reCAPTCHA.']);
+    }
+    $parametrosGoogle = [
+        'secret' => $recaptcha['secret_key'],
+        'response' => $token,
+    ];
+    if (filter_var($ip, FILTER_VALIDATE_IP)) {
+        $parametrosGoogle['remoteip'] = $ip;
+    }
+    curl_setopt_array($ch, [
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_POST => true,
+        CURLOPT_POSTFIELDS => http_build_query($parametrosGoogle),
+        CURLOPT_CONNECTTIMEOUT => 4,
+        CURLOPT_TIMEOUT => 8,
+        CURLOPT_FOLLOWLOCATION => false,
+        CURLOPT_SSL_VERIFYPEER => true,
+        CURLOPT_SSL_VERIFYHOST => 2,
+        CURLOPT_HTTPHEADER => ['Content-Type: application/x-www-form-urlencoded'],
+    ]);
+    $respuesta = curl_exec($ch);
+    $estadoHttp = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+    $errorCurl = curl_error($ch);
+    curl_close($ch);
+    if (!is_string($respuesta) || $estadoHttp !== 200) {
+        error_log('[Capri API] No se pudo validar reCAPTCHA: ' . ($errorCurl !== '' ? $errorCurl : 'HTTP ' . $estadoHttp));
+        responder(503, ['error' => 'No se pudo validar la verificación de seguridad. Inténtalo de nuevo.']);
+    }
+    $resultado = json_decode($respuesta, true);
+    if (!is_array($resultado)) {
+        error_log('[Capri API] Google reCAPTCHA devolvió una respuesta no válida.');
+        responder(503, ['error' => 'El servicio de verificación devolvió una respuesta no válida.']);
+    }
+    if (($resultado['success'] ?? false) !== true) {
+        responder(422, ['error' => 'La verificación reCAPTCHA no fue aceptada. Inténtalo de nuevo.']);
+    }
+
+    $hostSolicitud = strtolower((string)parse_url('https://' . (string)($_SERVER['HTTP_HOST'] ?? ''), PHP_URL_HOST));
+    $hostValidado = strtolower(trim((string)($resultado['hostname'] ?? '')));
+    if ($hostSolicitud === '' || $hostValidado !== $hostSolicitud || !in_array($hostValidado, $recaptcha['dominios'], true)) {
+        error_log('[Capri API] reCAPTCHA rechazado por dominio no autorizado.');
+        responder(403, ['error' => 'La verificación de seguridad no corresponde a este dominio.']);
+    }
+}
+
+function validarLimiteVerificacion(PDO $pdo, string $ip, string $emailHash): void
+{
+    try {
+        $porIp = $pdo->prepare('SELECT COUNT(*) FROM VERIFICACION_EMAIL WHERE IP_SOLICITUD = ? AND FECHA_CREACION >= (NOW() - INTERVAL 1 HOUR)');
+        $porIp->execute([$ip]);
+        $solicitudesIp = (int)$porIp->fetchColumn();
+        $porCorreo = $pdo->prepare('SELECT COUNT(*) FROM VERIFICACION_EMAIL WHERE EMAIL_HASH = ? AND FECHA_CREACION >= (NOW() - INTERVAL 1 HOUR)');
+        $porCorreo->execute([$emailHash]);
+        $solicitudesCorreo = (int)$porCorreo->fetchColumn();
+    } catch (PDOException $e) {
+        error_log('[Capri API] Control de verificación de correo no disponible: ' . $e->getMessage());
+        responder(503, ['error' => 'La verificación de correo no está preparada. Aplica la migración 011_verificacion_email.sql.']);
+    }
+    if ($solicitudesIp >= 10 || $solicitudesCorreo >= 3) {
+        header('Retry-After: 3600');
+        responder(429, ['error' => 'Se alcanzó el límite de solicitudes de verificación. Inténtalo más tarde.']);
+    }
+    if (random_int(1, 20) === 1) {
+        try {
+            $pdo->exec('DELETE FROM VERIFICACION_EMAIL WHERE FECHA_EXPIRACION < (NOW() - INTERVAL 1 DAY) OR FECHA_USO < (NOW() - INTERVAL 7 DAY)');
+        } catch (PDOException $e) {
+            error_log('[Capri API] No se pudieron limpiar tokens de verificación antiguos: ' . $e->getMessage());
+        }
+    }
+}
+
 function urlBaseSitio(array $config): string
 {
     $mail = is_array($config['mail'] ?? null) ? $config['mail'] : [];
@@ -434,6 +538,41 @@ function plantillaCorreo(string $titulo, string $cuerpoHtml, string $botonTexto 
         . '<tr><td style="padding:26px;"><h1 style="margin:0 0 14px;font-size:22px;line-height:1.25;color:#18181b;">' . escaparCorreo($titulo) . '</h1>' . $cuerpoHtml . $boton . $notaHtml . '</td></tr>'
         . '<tr><td style="padding:16px 26px;background:#fafafa;border-top:1px solid #e4e4e7;font-size:12px;color:#71717a;">Correo automático de Capri. No respondas a este mensaje.</td></tr>'
         . '</table></body></html>';
+}
+
+function plantillaCorreoVerificacion(array $config, string $nombre, string $urlVerificacion): string
+{
+    $nombre = escaparCorreo($nombre);
+    $urlVerificacion = escaparCorreo($urlVerificacion);
+    $logo = escaparCorreo(urlBaseSitio($config) . '/assets/logo-capri.png');
+    return '<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Verifica tu correo · Capri</title></head>'
+        . '<body style="margin:0;padding:24px;background:#f4f4f5;font-family:Arial,Helvetica,sans-serif;color:#18181b;">'
+        . '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:640px;margin:0 auto;background:#ffffff;border:1px solid #e4e4e7;">'
+        . '<tr><td style="padding:22px 28px;border-bottom:3px solid #dc2626;"><table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr>'
+        . '<td><img src="' . $logo . '" alt="Capri Refacciones y Servicio" width="132" style="display:block;width:132px;height:auto;max-height:70px;object-fit:contain;"></td>'
+        . '<td style="text-align:right;color:#71717a;font-size:12px;">CAPRI · REGISTRO DE CUENTA</td>'
+        . '</tr></table></td></tr>'
+        . '<tr><td style="padding:30px 28px;">'
+        . '<p style="margin:0 0 8px;color:#71717a;font-size:12px;letter-spacing:.08em;text-transform:uppercase;">Verificación de correo</p>'
+        . '<h1 style="margin:0 0 18px;color:#18181b;font-size:25px;line-height:1.25;">Confirma tu cuenta Capri</h1>'
+        . '<p style="margin:0 0 14px;color:#3f3f46;font-size:15px;line-height:1.65;">Hola ' . $nombre . ', gracias por registrarte. Confirma que esta dirección de correo te pertenece para activar tu cuenta.</p>'
+        . '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:22px 0;background:#fafafa;border:1px solid #e4e4e7;"><tr><td style="padding:15px 17px;color:#52525b;font-size:13px;line-height:1.55;">El enlace es válido durante 24 horas y solo puede utilizarse una vez.</td></tr></table>'
+        . '<p style="margin:26px 0;text-align:center;"><a href="' . $urlVerificacion . '" style="display:inline-block;padding:13px 26px;border-radius:7px;background:#dc2626;color:#ffffff;font-size:14px;font-weight:700;text-decoration:none;">Verificar mi correo</a></p>'
+        . '<p style="margin:20px 0 6px;color:#71717a;font-size:12px;line-height:1.6;">Si el botón no funciona, copia y pega este enlace en tu navegador:</p>'
+        . '<p style="margin:0;word-break:break-all;color:#991b1b;font-size:12px;line-height:1.6;">' . $urlVerificacion . '</p>'
+        . '<p style="margin:22px 0 0;color:#71717a;font-size:12px;line-height:1.6;">Si no creaste esta cuenta, puedes ignorar este mensaje.</p>'
+        . '</td></tr>'
+        . '<tr><td style="padding:15px 28px;border-top:1px solid #e4e4e7;background:#fafafa;color:#71717a;font-size:12px;">Capri · Refacciones y Servicio · Mensaje automático</td></tr>'
+        . '</table></body></html>';
+}
+
+function enviarCorreoVerificacion(array $config, string $correo, string $nombre, string $token): bool
+{
+    $url = urlBaseSitio($config) . '/index.html?verificar=' . rawurlencode($token);
+    $asunto = 'Verifica tu correo · Capri';
+    $html = plantillaCorreoVerificacion($config, $nombre, $url);
+    $texto = "Hola {$nombre},\n\nConfirma tu dirección de correo para activar tu cuenta Capri. El enlace vence en 24 horas y solo puede usarse una vez:\n\n{$url}\n\nSi no creaste esta cuenta, ignora este mensaje.";
+    return enviarCorreo($config, $correo, $asunto, $html, $texto);
 }
 
 function construirCorreo(string $deNombre, string $deCorreo, string $responderA, string $para, string $asunto, string $texto, string $html): string
@@ -1116,6 +1255,91 @@ try {
         responder(200, datosSesion($user));
     }
 
+    if ($method === 'GET' && $route === 'registro/config') {
+        $recaptcha = configRecaptcha($config);
+        responder(200, [
+            'captcha' => [
+                'habilitado' => $recaptcha['habilitado'],
+                'siteKey' => $recaptcha['habilitado'] ? $recaptcha['site_key'] : '',
+            ],
+        ]);
+    }
+
+    if ($method === 'POST' && $route === 'email/verificar') {
+        $input = obtenerJson();
+        $token = trim((string)($input['token'] ?? ''));
+        if (!preg_match('/^[a-f0-9]{64}$/', $token)) {
+            responder(400, ['ok' => false, 'mensaje' => 'El enlace de verificación no es válido o ya venció.']);
+        }
+        try {
+            $pdo->beginTransaction();
+            $consulta = $pdo->prepare('SELECT ID_USUARIO FROM VERIFICACION_EMAIL WHERE TOKEN_HASH = ? AND FECHA_USO IS NULL AND FECHA_EXPIRACION > NOW() LIMIT 1 FOR UPDATE');
+            $consulta->execute([hash('sha256', $token)]);
+            $idUsuario = $consulta->fetchColumn();
+            if (!$idUsuario) {
+                $pdo->rollBack();
+                responder(400, ['ok' => false, 'mensaje' => 'El enlace de verificación no es válido o ya venció. Solicita uno nuevo.']);
+            }
+            $pdo->prepare('UPDATE USUARIOS SET EMAIL_VERIFICADO = 1 WHERE ID_USUARIO = ? AND ROL = \'CLIENTE\'')
+                ->execute([(int)$idUsuario]);
+            $pdo->prepare('UPDATE VERIFICACION_EMAIL SET FECHA_USO = NOW() WHERE ID_USUARIO = ? AND FECHA_USO IS NULL')
+                ->execute([(int)$idUsuario]);
+            $pdo->commit();
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            if ($e instanceof PDOException) {
+                error_log('[Capri API] No se pudo confirmar el correo: ' . $e->getMessage());
+                responder(503, ['ok' => false, 'mensaje' => 'No se pudo completar la verificación. Inténtalo de nuevo más tarde.']);
+            }
+            throw $e;
+        }
+        responder(200, ['ok' => true, 'mensaje' => 'Correo verificado. Ya puedes iniciar sesión en Capri.']);
+    }
+
+    if ($method === 'POST' && $route === 'email/verificacion/reenviar') {
+        $input = obtenerJson();
+        $email = strtolower(trim((string)($input['email'] ?? '')));
+        $captchaToken = (string)($input['captchaToken'] ?? '');
+        if (!filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($email) > 100) {
+            responder(422, ['error' => 'Escribe un correo electrónico válido.']);
+        }
+        $ip = ipCliente();
+        verificarRecaptcha($config, $captchaToken, $ip);
+        $emailHash = hash('sha256', $email);
+        validarLimiteVerificacion($pdo, $ip, $emailHash);
+        try {
+            $pdo->beginTransaction();
+            $buscar = $pdo->prepare("SELECT U.ID_USUARIO, U.EMAIL_VERIFICADO, C.NOMBRE_CLIENTE FROM USUARIOS U JOIN CLIENTES C ON C.ID_CLIENTE = U.ID_CLIENTE WHERE U.NOMBRE_USUARIO = ? AND U.ROL = 'CLIENTE' LIMIT 1 FOR UPDATE");
+            $buscar->execute([$email]);
+            $usuario = $buscar->fetch();
+            if (!$usuario || (int)$usuario['EMAIL_VERIFICADO'] === 1) {
+                $registrarIntento = $pdo->prepare('INSERT INTO VERIFICACION_EMAIL (EMAIL_HASH, IP_SOLICITUD, FECHA_EXPIRACION, FECHA_USO) VALUES (?, ?, NOW(), NOW())');
+                $registrarIntento->execute([$emailHash, $ip]);
+                $pdo->commit();
+                responder(200, ['mensaje' => 'Si la cuenta existe y necesita verificación, enviaremos un nuevo enlace.']);
+            }
+            $pdo->prepare('UPDATE VERIFICACION_EMAIL SET FECHA_USO = NOW() WHERE ID_USUARIO = ? AND FECHA_USO IS NULL')
+                ->execute([(int)$usuario['ID_USUARIO']]);
+            $token = bin2hex(random_bytes(32));
+            $insertar = $pdo->prepare('INSERT INTO VERIFICACION_EMAIL (ID_USUARIO, EMAIL_HASH, TOKEN_HASH, IP_SOLICITUD, FECHA_EXPIRACION) VALUES (?, ?, ?, ?, DATE_ADD(NOW(), INTERVAL 24 HOUR))');
+            $insertar->execute([(int)$usuario['ID_USUARIO'], $emailHash, hash('sha256', $token), $ip]);
+            $nombre = (string)$usuario['NOMBRE_CLIENTE'];
+            $pdo->commit();
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            if ($e instanceof PDOException) {
+                error_log('[Capri API] No se pudo preparar el reenvío de verificación: ' . $e->getMessage());
+                responder(503, ['error' => 'No se pudo preparar el correo de verificación. Inténtalo más tarde.']);
+            }
+            throw $e;
+        }
+        if (!enviarCorreoVerificacion($config, $email, $nombre, $token)) {
+            error_log('[Capri API] Falló el envío del correo de verificación para el hash ' . $emailHash . '.');
+            responder(503, ['error' => 'La cuenta sigue pendiente. No se pudo enviar el correo; revisa la configuración SMTP e inténtalo de nuevo.']);
+        }
+        responder(200, ['mensaje' => 'Si la cuenta existe y necesita verificación, enviaremos un nuevo enlace.']);
+    }
+
     if ($method === 'POST' && $route === 'login') {
         $input = obtenerJson();
         $usuarioLogin = trim((string)($input['usuario'] ?? ''));
@@ -1139,7 +1363,7 @@ try {
             header('Retry-After: 300');
             responder(429, ['error' => 'Demasiados intentos fallidos. Espera 5 minutos antes de volver a intentarlo.']);
         }
-        $stmt = $pdo->prepare("SELECT U.ID_USUARIO, U.NOMBRE_USUARIO, U.PASSWORD_HASH, U.ROL, U.ID_CLIENTE, C.NOMBRE_CLIENTE, C.CORREO_CLIENTE, C.RFC_CLIENTE, C.CONTACTO_CLIENTE, C.DIRECCION_CLIENTE FROM USUARIOS U LEFT JOIN CLIENTES C ON C.ID_CLIENTE = U.ID_CLIENTE WHERE U.NOMBRE_USUARIO = ? AND U.ESTADO = 1 LIMIT 1");
+        $stmt = $pdo->prepare("SELECT U.ID_USUARIO, U.NOMBRE_USUARIO, U.PASSWORD_HASH, U.EMAIL_VERIFICADO, U.ROL, U.ID_CLIENTE, C.NOMBRE_CLIENTE, C.CORREO_CLIENTE, C.RFC_CLIENTE, C.CONTACTO_CLIENTE, C.DIRECCION_CLIENTE FROM USUARIOS U LEFT JOIN CLIENTES C ON C.ID_CLIENTE = U.ID_CLIENTE WHERE U.NOMBRE_USUARIO = ? AND U.ESTADO = 1 LIMIT 1");
         $stmt->execute([$usuarioLogin]);
         $user = $stmt->fetch();
         $exito = $user && password_verify($passwordLogin, (string)$user['PASSWORD_HASH']);
@@ -1163,6 +1387,9 @@ try {
         }
         if (!$exito) {
             responder(401, ['error' => 'Usuario o contraseña incorrectos.']);
+        }
+        if ($user['ROL'] === 'CLIENTE' && (int)$user['EMAIL_VERIFICADO'] !== 1) {
+            responder(403, ['error' => 'Confirma tu correo desde el enlace que enviamos antes de iniciar sesión.']);
         }
         session_regenerate_id(true);
         $_SESSION['user_id'] = (int)$user['ID_USUARIO'];
@@ -1191,12 +1418,23 @@ try {
 
     if ($method === 'POST' && $route === 'clientes') {
         $input = obtenerJson();
-        $name = trim((string)($input['nombre'] ?? ''));
+        $nombre = trim((string)($input['nombre'] ?? ''));
+        $apellido = trim((string)($input['apellido'] ?? ''));
+        $name = trim($nombre . ' ' . $apellido);
         $email = strtolower(trim((string)($input['email'] ?? '')));
         $password = (string)($input['password'] ?? '');
-        if ($name === '' || strlen($name) > 80 || !filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($email) > 100 || strlen($password) < 8 || strlen($password) > 200) {
+        $confirmacion = (string)($input['confirmacion'] ?? '');
+        $captchaToken = (string)($input['captchaToken'] ?? '');
+        if ($password !== $confirmacion) {
+            responder(422, ['error' => 'Las contraseñas no coinciden.']);
+        }
+        if ($nombre === '' || $apellido === '' || strlen($name) > 80 || !filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($email) > 100 || strlen($password) < 8 || strlen($password) > 200) {
             responder(422, ['error' => 'Completa los datos y usa una contraseña de entre 8 y 200 caracteres.']);
         }
+        $ip = ipCliente();
+        verificarRecaptcha($config, $captchaToken, $ip);
+        $emailHash = hash('sha256', $email);
+        validarLimiteVerificacion($pdo, $ip, $emailHash);
         $pdo->beginTransaction();
         try {
             $findClient = $pdo->prepare('SELECT ID_CLIENTE FROM CLIENTES WHERE CORREO_CLIENTE = ? LIMIT 1 FOR UPDATE');
@@ -1217,9 +1455,12 @@ try {
                 $createClient->execute([$name, $email]);
                 $clientId = (int)$pdo->lastInsertId();
             }
-            $createUser = $pdo->prepare("INSERT INTO USUARIOS (ID_CLIENTE, NOMBRE_USUARIO, PASSWORD_HASH, ROL) VALUES (?, ?, ?, 'CLIENTE')");
+            $createUser = $pdo->prepare("INSERT INTO USUARIOS (ID_CLIENTE, NOMBRE_USUARIO, PASSWORD_HASH, EMAIL_VERIFICADO, ROL) VALUES (?, ?, ?, 0, 'CLIENTE')");
             $createUser->execute([$clientId, $email, password_hash($password, PASSWORD_DEFAULT)]);
             $userId = (int)$pdo->lastInsertId();
+            $token = bin2hex(random_bytes(32));
+            $insertarVerificacion = $pdo->prepare('INSERT INTO VERIFICACION_EMAIL (ID_USUARIO, EMAIL_HASH, TOKEN_HASH, IP_SOLICITUD, FECHA_EXPIRACION) VALUES (?, ?, ?, ?, DATE_ADD(NOW(), INTERVAL 24 HOUR))');
+            $insertarVerificacion->execute([$userId, $emailHash, hash('sha256', $token), $ip]);
             $pdo->commit();
         } catch (Throwable $e) {
             if ($pdo->inTransaction()) $pdo->rollBack();
@@ -1228,12 +1469,14 @@ try {
             }
             throw $e;
         }
-        session_regenerate_id(true);
-        $_SESSION['user_id'] = $userId;
-        $_SESSION['role'] = 'CLIENTE';
-        $_SESSION['username'] = $email;
-        rotarCsrfToken();
-        responder(201, ['id' => $clientId, 'nombre' => $name, 'email' => $email, 'csrfToken' => csrfToken()]);
+        if (!enviarCorreoVerificacion($config, $email, $name, $token)) {
+            error_log('[Capri API] Falló el envío del correo de verificación para el hash ' . $emailHash . '.');
+            responder(503, [
+                'error' => 'La cuenta se creó, pero no se pudo enviar el correo. Verifica la configuración SMTP y usa Reenviar correo de verificación.',
+                'verificationPending' => true,
+            ]);
+        }
+        responder(201, ['id' => $clientId, 'nombre' => $name, 'email' => $email, 'mensaje' => 'Cuenta creada. Revisa tu correo para activarla.']);
     }
 
     if ($method === 'GET' && $route === 'perfil') {

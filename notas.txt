@@ -13,12 +13,24 @@ Seguridad
 
 Estado del proyecto al 2026-12-23
 ---------------------------------
-- Rama local: Diederik, sincronizada con origin/Diederik en f5df96c.
-- Recuperacion de contrasena por correo: codigo incluido; falta aplicar
-  db/migrations/010_recuperacion_password.sql y configurar SMTP en
-  api/config.local.php para usar el envio real.
+- Rama local: luis, sincronizada con origin/luis en ea6a130 antes de los
+  cambios locales de registro.
+- Registro: formulario con nombre, apellido, correo, contrasena, confirmacion
+  y Google reCAPTCHA v2; el backend crea cuentas pendientes, envia un enlace
+  de verificacion de 24 horas y bloquea el inicio de sesion hasta confirmarlo.
+- Para activar el registro en una base existente, aplicar
+  db/migrations/011_verificacion_email.sql. En una base nueva, el esquema ya
+  contiene la columna de verificacion.
+- Pendiente para probarlo: dominio HTTPS registrado en reCAPTCHA, site key,
+  secret key y SMTP habilitado con remitente autorizado. Guardar los secretos
+  solo en api/config.local.php; no pegarlos en el chat ni subirlos a Git.
+- En desarrollo con SMTP deshabilitado, los correos y enlaces activos se
+  escriben en el archivo de log configurado o en el temporal del sistema.
+- El codigo local del registro aun no esta publicado. Revisar y conservar los
+  cambios sin commit antes de sincronizar o publicar.
 - Inicio con Google/Facebook: pendiente; requiere dominio HTTPS y registrar
   aplicaciones OAuth en Google y Meta.
-- Hay cambios locales sin commit en README.md, api/index.php, css/styles.css,
-  index.html y js/app.js. Revisarlos y conservarlos antes de publicar.
+- Hay cambios locales sin commit en .htaccess, README.md, api/config.example.php,
+  api/index.php, css/styles.css, db/schema.mariadb.sql, index.html y js/app.js;
+  tambien se agrego db/migrations/011_verificacion_email.sql.
 - .github-upload/ y debug.log siguen sin seguimiento; no incluirlos sin revisar.

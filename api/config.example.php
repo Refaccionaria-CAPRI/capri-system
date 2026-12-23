@@ -29,6 +29,14 @@ return [
         // En producción no lo definas: se usa https://api.stripe.com.
         // 'api_base' => 'http://127.0.0.1:8091',
     ],
+    // CAPTCHA de Google reCAPTCHA v2 (checkbox). Nunca publiques la clave secreta.
+    'recaptcha' => [
+        'habilitado' => false,
+        'site_key' => '',
+        'secret_key' => '',
+        // Agrega el dominio de producción y localhost cuando las claves estén registradas.
+        'dominios' => ['localhost', '127.0.0.1'],
+    ],
     // Correo transaccional (recuperación de contraseña y avisos de pedidos).
     // Con 'habilitado' en false los correos no se envían: se escriben en archivo_log
     // (útil en desarrollo). Para enviarlos, configura un servidor SMTP y activa habilitado.

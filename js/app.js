@@ -65,6 +65,11 @@ let ultimoCorreoPedido = '';
 let siguientePartidaOC = 0;
 const MAX_PARTIDAS_OC = 100;
 let focoAnteriorLogin = null;
+let captchaRegistroWidget = null;
+let captchaRegistroToken = '';
+let promesaCargaRecaptcha = null;
+let preparandoCaptchaRegistro = false;
+let correoRegistroPendiente = '';
 const erroresCargaColeccion = {};
 
 const TRANSICIONES_PEDIDO = {
@@ -688,6 +693,7 @@ async function solicitarAPI(ruta, datos, metodo = 'GET', parametros = {}) {
   if (!salida.response.ok) {
     const error = new Error(salida.resultado.error || 'No se pudo completar la solicitud.');
     error.status = salida.response.status;
+    error.details = salida.resultado;
     throw error;
   }
   return salida.resultado;
@@ -1313,6 +1319,7 @@ function mostrarPanelLogin(panel) {
   document.getElementById('login-descripcion').textContent = descripcion;
   document.querySelector('#pantalla-login [role="dialog"]')
     ?.setAttribute('aria-labelledby', 'login-titulo');
+  if (esRegistro) prepararCaptchaRegistro();
 }
 
 function cambiarPestanaLogin(pestana) {
@@ -1346,6 +1353,79 @@ function mostrarRestablecerPassword(token) {
       : 'El enlace de recuperación no es válido. Solicita uno nuevo.';
   }
   document.getElementById('reset-password')?.focus();
+}
+
+async function prepararCaptchaRegistro() {
+  const contenedor = document.getElementById('reg-captcha');
+  const estado = document.getElementById('reg-captcha-status');
+  const boton = document.getElementById('reg-submit');
+  if (!contenedor || !estado || !boton) return;
+  if (!apiConectada) {
+    estado.textContent = 'Conecta la API Capri para cargar la verificación de seguridad.';
+    boton.disabled = true;
+    return;
+  }
+  if (captchaRegistroWidget !== null || preparandoCaptchaRegistro) return;
+
+  preparandoCaptchaRegistro = true;
+  estado.textContent = 'Preparando verificación de seguridad…';
+  try {
+    const configuracion = await solicitarAPI('registro/config');
+    if (!configuracion.captcha?.habilitado || !configuracion.captcha.siteKey) {
+      estado.textContent = 'Google reCAPTCHA no está configurado en el servidor.';
+      boton.disabled = true;
+      return;
+    }
+    if (!window.grecaptcha) {
+      if (!promesaCargaRecaptcha) {
+        promesaCargaRecaptcha = new Promise((resolve, reject) => {
+          const script = document.createElement('script');
+          script.src = 'https://www.google.com/recaptcha/api.js?render=explicit';
+          script.async = true;
+          script.defer = true;
+          script.onload = resolve;
+          script.onerror = () => reject(new Error('No se pudo cargar Google reCAPTCHA.'));
+          document.head.appendChild(script);
+        });
+      }
+      await promesaCargaRecaptcha;
+    }
+    captchaRegistroWidget = window.grecaptcha.render(contenedor, {
+      sitekey: configuracion.captcha.siteKey,
+      callback: token => {
+        captchaRegistroToken = token;
+        boton.disabled = false;
+        estado.textContent = 'Verificación completada.';
+      },
+      'expired-callback': () => {
+        captchaRegistroToken = '';
+        boton.disabled = true;
+        estado.textContent = 'La verificación venció. Complétala de nuevo.';
+      },
+      'error-callback': () => {
+        captchaRegistroToken = '';
+        boton.disabled = true;
+        estado.textContent = 'No se pudo completar reCAPTCHA. Revisa tu conexión e inténtalo de nuevo.';
+      }
+    });
+    estado.textContent = 'Completa la verificación para continuar.';
+    boton.disabled = true;
+  } catch (error) {
+    promesaCargaRecaptcha = null;
+    estado.textContent = error.message || 'No se pudo preparar la verificación de seguridad.';
+    boton.disabled = true;
+  } finally {
+    preparandoCaptchaRegistro = false;
+  }
+}
+
+function reiniciarCaptchaRegistro() {
+  captchaRegistroToken = '';
+  if (captchaRegistroWidget !== null && window.grecaptcha) {
+    window.grecaptcha.reset(captchaRegistroWidget);
+  }
+  const boton = document.getElementById('reg-submit');
+  if (boton) boton.disabled = true;
 }
 
 async function solicitarRecuperacionPassword(event) {
@@ -1406,29 +1486,101 @@ async function registrarCliente(event) {
     return;
   }
   const nombre = document.getElementById('reg-nombre').value.trim();
+  const apellido = document.getElementById('reg-apellido').value.trim();
   const email = document.getElementById('reg-email').value.trim().toLowerCase();
   const password = document.getElementById('reg-password').value;
+  const confirmacion = document.getElementById('reg-password-confirm').value;
+  const estado = document.getElementById('registro-status');
   const boton = event.target.querySelector('button[type="submit"]');
+  if (password !== confirmacion) {
+    if (estado) {
+      estado.textContent = 'Las contraseñas no coinciden.';
+      estado.classList.remove('hidden');
+    }
+    return;
+  }
+  if (!captchaRegistroToken) {
+    if (estado) {
+      estado.textContent = 'Completa reCAPTCHA antes de crear tu cuenta.';
+      estado.classList.remove('hidden');
+    }
+    return;
+  }
+  correoRegistroPendiente = email;
+  if (boton) boton.disabled = true;
+  const botonReenvio = document.getElementById('reg-resend');
+  if (botonReenvio) botonReenvio.classList.add('hidden');
+  try {
+    const respuesta = await solicitarAPI('clientes', {
+      nombre, apellido, email, password, confirmacion, captchaToken: captchaRegistroToken
+    }, 'POST');
+    event.target.reset();
+    document.getElementById('reg-email').value = email;
+    if (estado) {
+      estado.textContent = respuesta.mensaje || 'Cuenta creada. Revisa tu correo para activarla antes de iniciar sesión.';
+      estado.classList.remove('hidden');
+    }
+    if (botonReenvio) botonReenvio.classList.remove('hidden');
+  } catch (error) {
+    if (estado) {
+      estado.textContent = error.message;
+      estado.classList.remove('hidden');
+    }
+    if (botonReenvio && (error.status === 409 || error.details?.verificationPending === true)) {
+      botonReenvio.classList.remove('hidden');
+    }
+  } finally {
+    reiniciarCaptchaRegistro();
+  }
+}
+
+async function reenviarVerificacionRegistro() {
+  const email = (document.getElementById('reg-email')?.value || correoRegistroPendiente).trim().toLowerCase();
+  const estado = document.getElementById('registro-status');
+  const boton = document.getElementById('reg-resend');
+  if (!apiConectada) {
+    if (estado) {
+      estado.textContent = 'Conecta la API Capri para reenviar el correo.';
+      estado.classList.remove('hidden');
+    }
+    return;
+  }
+  if (!email || !captchaRegistroToken) {
+    if (estado) {
+      estado.textContent = !email ? 'Escribe el correo de la cuenta.' : 'Completa reCAPTCHA antes de reenviar.';
+      estado.classList.remove('hidden');
+    }
+    return;
+  }
   if (boton) boton.disabled = true;
   try {
-    const respuesta = await solicitarAPI('clientes', { nombre, email, password }, 'POST');
-    if (respuesta.csrfToken) csrfToken = respuesta.csrfToken;
-    event.target.reset();
-    usuarioActivo = {
-      nombre: respuesta.nombre || nombre, email: respuesta.email || email, rol: 'CLIENTE',
-      telefono: '', direccion: '', rfc: '',
-      foto: localStorage.getItem('capri-profile-photo') || FOTO_PERFIL_DEFAULT
-    };
-    cerrarLogin();
-    actualizarPanelCuenta();
-    precargarDatosPedido();
-    await cargarColeccionesAPI();
-    refrescarTodo();
-    toast('Cuenta de cliente creada en MariaDB.');
+    const respuesta = await solicitarAPI('email/verificacion/reenviar', {
+      email, captchaToken: captchaRegistroToken
+    }, 'POST');
+    if (estado) {
+      estado.textContent = respuesta.mensaje || 'Si la cuenta necesita verificación, enviaremos un nuevo enlace.';
+      estado.classList.remove('hidden');
+    }
   } catch (error) {
-    toast(error.message);
+    if (estado) {
+      estado.textContent = error.message;
+      estado.classList.remove('hidden');
+    }
   } finally {
+    reiniciarCaptchaRegistro();
     if (boton) boton.disabled = false;
+  }
+}
+
+async function procesarVerificacionEmail(token) {
+  mostrarLogin();
+  const estado = document.getElementById('login-hint');
+  if (estado) estado.textContent = 'Verificando tu correo…';
+  try {
+    const respuesta = await solicitarAPI('email/verificar', { token }, 'POST');
+    if (estado) estado.textContent = respuesta.mensaje || 'Correo verificado. Ya puedes iniciar sesión.';
+  } catch (error) {
+    if (estado) estado.textContent = error.details?.mensaje || error.message;
   }
 }
 
@@ -3417,7 +3569,11 @@ async function iniciarAplicacion() {
     history.replaceState({}, '', window.location.pathname);
     irAdmin(seccionAdmin);
   }
-  if (parametrosURL.get('recuperar') === '1' && document.getElementById('pantalla-login')) {
+  if (parametrosURL.has('verificar') && document.getElementById('pantalla-login')) {
+    const tokenVerificacion = parametrosURL.get('verificar') || '';
+    history.replaceState({}, '', window.location.pathname);
+    await procesarVerificacionEmail(tokenVerificacion);
+  } else if (parametrosURL.get('recuperar') === '1' && document.getElementById('pantalla-login')) {
     mostrarLogin();
     mostrarRestablecerPassword(parametrosURL.get('token') || '');
   } else if (parametrosURL.get('login') === '1' && document.getElementById('pantalla-login')) {

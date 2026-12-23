@@ -79,19 +79,45 @@
     <div id="panel-login" role="tabpanel" aria-labelledby="tab-login">
       <form class="login-form" onsubmit="event.preventDefault(); verificarAccesoAdmin()">
         <div class="form-group"><label for="adm-usuario">Usuario o correo electrónico</label><input type="text" id="adm-usuario" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="Tu usuario o correo" required></div>
-        <div class="form-group"><label for="adm-password">Contraseña</label><div class="password-field"><input type="password" id="adm-password" autocomplete="current-password" placeholder="Tu contraseña" required><button id="adm-password-toggle" class="password-toggle" type="button" aria-label="Mostrar contraseña" aria-controls="adm-password" aria-pressed="false" onclick="alternarVisibilidadContrasena('adm-password', this)"><span class="password-toggle-text">Mostrar</span></button></div></div>
+        <div class="form-group">
+          <label for="adm-password">Contraseña</label>
+          <div class="password-field"><input type="password" id="adm-password" autocomplete="current-password" placeholder="Tu contraseña" required><button id="adm-password-toggle" class="password-toggle" type="button" aria-label="Mostrar contraseña" aria-controls="adm-password" aria-pressed="false" onclick="alternarVisibilidadContrasena('adm-password', this)"><span class="password-toggle-text">Mostrar</span></button></div>
+          <div class="login-forgot-row"><button class="login-forgot-link" type="button" onclick="mostrarRecuperarPassword()">¿Olvidaste tu contraseña?</button></div>
+        </div>
         <button class="btn btn-primary login-submit" type="submit">Ingresar</button>
       </form>
-      <div class="login-links"><button class="login-link" type="button" onclick="mostrarRecuperarPassword()">¿Olvidaste tu contraseña?</button></div>
       <div id="login-hint" class="login-hint" role="status" aria-live="polite">Inicia sesión con las credenciales configuradas para tu cuenta Capri.</div>
+      <div class="login-social-divider"><span>O continúa con</span></div>
+      <button id="btn-login-google" class="login-social-button" type="button" disabled aria-describedby="login-google-status">
+        <span class="login-google-mark" aria-hidden="true">G</span>
+        <span>Continuar con Google</span>
+        <span id="login-google-status" class="login-social-status">Próximamente</span>
+      </button>
     </div>
     <div id="panel-registro" class="hidden" role="tabpanel" aria-labelledby="tab-registro">
-      <form onsubmit="registrarCliente(event)">
-        <div class="form-group"><label for="reg-nombre">Nombre completo</label><input id="reg-nombre" type="text" autocomplete="name" required></div>
-        <div class="form-group"><label for="reg-email">Correo electrónico</label><input id="reg-email" type="email" autocomplete="email" required></div>
-        <div class="form-group"><label for="reg-password">Contraseña</label><input id="reg-password" type="password" autocomplete="new-password" minlength="8" required></div>
-        <button class="btn btn-primary" style="width:100%;" type="submit">Crear cuenta</button>
+      <form id="registro-form" class="login-form" onsubmit="registrarCliente(event)">
+        <div class="grid-2 login-name-row">
+          <div class="form-group"><label for="reg-nombre">Nombre</label><input id="reg-nombre" type="text" autocomplete="given-name" maxlength="40" required></div>
+          <div class="form-group"><label for="reg-apellido">Apellido</label><input id="reg-apellido" type="text" autocomplete="family-name" maxlength="40" required></div>
+        </div>
+        <div class="form-group"><label for="reg-email">Correo electrónico</label><input id="reg-email" type="email" autocomplete="email" maxlength="100" required></div>
+        <div class="form-group">
+          <label for="reg-password">Contraseña</label>
+          <div class="password-field"><input id="reg-password" type="password" autocomplete="new-password" minlength="8" maxlength="200" required><button id="reg-password-toggle" class="password-toggle" type="button" aria-label="Mostrar contraseña" aria-controls="reg-password" aria-pressed="false" onclick="alternarVisibilidadContrasena('reg-password', this)"><span class="password-toggle-text">Mostrar</span></button></div>
+        </div>
+        <div class="form-group">
+          <label for="reg-password-confirm">Confirmar contraseña</label>
+          <div class="password-field"><input id="reg-password-confirm" type="password" autocomplete="new-password" minlength="8" maxlength="200" required><button id="reg-password-confirm-toggle" class="password-toggle" type="button" aria-label="Mostrar contraseña" aria-controls="reg-password-confirm" aria-pressed="false" onclick="alternarVisibilidadContrasena('reg-password-confirm', this)"><span class="password-toggle-text">Mostrar</span></button></div>
+        </div>
+        <div class="form-group">
+          <label>Verificación de seguridad</label>
+          <div id="reg-captcha" class="login-captcha"></div>
+          <div id="reg-captcha-status" class="login-captcha-status" role="status" aria-live="polite">Configura Google reCAPTCHA para activar el registro.</div>
+        </div>
+        <button id="reg-submit" class="btn btn-primary login-submit" type="submit" disabled>Crear cuenta</button>
       </form>
+      <div id="registro-status" class="login-hint hidden" role="status" aria-live="polite"></div>
+      <div class="login-links"><button id="reg-resend" class="login-link hidden" type="button" onclick="reenviarVerificacionRegistro()">Reenviar correo de verificación</button></div>
     </div>
     <div id="panel-recuperar" class="hidden" role="tabpanel" aria-labelledby="login-titulo">
       <form class="login-form" onsubmit="solicitarRecuperacionPassword(event)">
