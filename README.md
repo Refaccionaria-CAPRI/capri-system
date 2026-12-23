@@ -55,6 +55,10 @@ El catálogo, el alta de clientes, el inicio/cierre de sesión, el registro de p
 - **Datos fiscales**: se guardan en `DATOS_FISCALES` (reutilizando la misma ficha que usa la facturación cuando coinciden RFC, razón social, régimen y código postal) y se vinculan a `CLIENTES.ID_DATOS_FISCALES`. Dejar vacía la sección fiscal desvincula la ficha del cliente sin borrar el historial de facturas. En bases existentes aplica `db/migrations/011_perfil_integral.sql`.
 - **Cambio de correo verificado**: desde Mi perfil se solicita el nuevo correo y la API envía un enlace de confirmación a esa dirección. El cambio se aplica únicamente al abrir el enlace y confirmarlo; entonces se actualizan de forma atómica `CLIENTES.CORREO_CLIENTE` y `USUARIOS.NOMBRE_USUARIO`, validando que el correo no pertenezca a otra cuenta. El enlace es de un solo uso, vence a los 30 minutos y se invalida si se solicita uno nuevo.
 
+## Configuración de la cuenta del administrador
+
+Desde el dashboard y el menú de cuenta, el administrador puede consultar su usuario y rol, cambiar la foto de perfil, actualizar su contraseña validando la actual y cambiar entre tema claro y oscuro. La foto y contraseña se guardan en Capri; la preferencia visual se conserva en el navegador.
+
 ## Pagos en línea con Stripe Checkout
 
 Los únicos métodos de pago activos son **Tarjeta de crédito**, **Tarjeta de débito** y **Pago en establecimientos autorizados**, mediante Stripe Checkout (página alojada por Stripe). El sistema nunca almacena los datos de tarjeta: Stripe los solicita y procesa de forma segura. Al crear la sesión se envía `card` para ambas tarjetas y `oxxo` para el pago referenciado en establecimientos.

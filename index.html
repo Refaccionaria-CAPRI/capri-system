@@ -42,8 +42,37 @@
     <button type="button" class="admin-account-link hidden" onclick="seleccionarHerramienta('adm-consulta')"><span>🔎</span> Consulta factura</button>
     <button type="button" class="admin-account-link hidden" onclick="seleccionarHerramienta('adm-almacenes')"><span>🗄️</span> Almacén</button>
   </div>
-  <div class="account-settings hidden"><button type="button" class="account-back" onclick="cerrarConfiguraciones()">‹ Volver al menú</button><h3>Configuraciones</h3><label class="account-photo-upload">Foto de perfil<input type="file" accept="image/jpeg,image/png,image/webp" onchange="actualizarFotoPerfil(event)"><small>JPG, PNG o WebP · máximo 3 MB</small></label><button type="button" onclick="toggleTheme()"><span>☼</span> Cambiar tema claro / oscuro</button></div>
-  <div class="account-actions"><button type="button" onclick="abrirConfiguraciones()"><span>⚙</span> Configuraciones</button><button type="button" class="account-logout" onclick="cerrarSesionAdmin()"><span>↪</span> Cerrar sesión</button></div>
+  <div id="account-settings-panel" class="account-settings hidden" aria-label="Configuración de cuenta">
+    <button type="button" class="account-back" onclick="cerrarConfiguraciones()">‹ Volver al menú</button>
+    <h3>Configuración</h3>
+    <section class="settings-section" aria-labelledby="account-settings-account-title">
+      <h4 id="account-settings-account-title">Cuenta</h4>
+      <div class="settings-account-summary">
+        <img class="settings-avatar" alt="Foto actual del perfil">
+        <dl class="settings-account-details">
+          <div><dt>Usuario</dt><dd data-settings-account-name></dd></div>
+          <div><dt>Tipo de cuenta</dt><dd data-settings-account-role></dd></div>
+        </dl>
+      </div>
+      <label class="account-photo-upload">Foto de perfil<input type="file" accept="image/jpeg,image/png,image/webp" onchange="actualizarFotoPerfil(event)"><small>JPG, PNG o WebP · máximo 3 MB</small></label>
+    </section>
+    <section class="settings-section admin-settings-only hidden" aria-labelledby="account-settings-security-title">
+      <h4 id="account-settings-security-title">Seguridad</h4>
+      <form class="settings-password-form" onsubmit="cambiarPasswordAdmin(event)">
+        <label class="form-group">Contraseña actual<input name="actual" type="password" autocomplete="current-password" required></label>
+        <label class="form-group">Nueva contraseña<input name="nueva" type="password" autocomplete="new-password" minlength="8" maxlength="200" required></label>
+        <label class="form-group">Confirmar contraseña<input name="confirmar" type="password" autocomplete="new-password" minlength="8" maxlength="200" required></label>
+        <button class="btn btn-outline btn-sm" type="submit">Actualizar contraseña</button>
+        <p class="settings-feedback" data-settings-feedback role="status" aria-live="polite"></p>
+      </form>
+    </section>
+    <section class="settings-section" aria-labelledby="account-settings-appearance-title">
+      <h4 id="account-settings-appearance-title">Apariencia</h4>
+      <button id="account-theme-toggle" class="settings-theme-button" type="button" aria-pressed="false" onclick="toggleTheme()"><span aria-hidden="true">☾</span><span class="settings-theme-label">Activar modo claro</span></button>
+      <small>El tema se guarda en este navegador.</small>
+    </section>
+  </div>
+  <div class="account-actions"><button id="account-settings-toggle" type="button" aria-expanded="false" aria-controls="account-settings-panel" onclick="abrirConfiguraciones()"><span>⚙</span> Configuraciones</button><button type="button" class="account-logout" onclick="cerrarSesionAdmin()"><span>↪</span> Cerrar sesión</button></div>
 </section>
 
 <nav class="mobile-bottom-nav" aria-label="Navegación rápida">

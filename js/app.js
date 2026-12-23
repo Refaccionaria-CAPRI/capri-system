@@ -835,6 +835,16 @@ function actualizarPanelCuenta() {
   if (accountName) accountName.textContent = nombre;
   const role = document.getElementById('account-role');
   if (role) role.textContent = usuarioActivo?.rol === 'ADMIN' ? 'Administrador' : 'Cliente';
+  document.querySelectorAll('.settings-avatar').forEach(avatar => { avatar.src = foto; });
+  document.querySelectorAll('[data-settings-account-name]').forEach(elemento => {
+    elemento.textContent = usuarioActivo?.nombre || '—';
+  });
+  document.querySelectorAll('[data-settings-account-role]').forEach(elemento => {
+    elemento.textContent = usuarioActivo?.rol === 'ADMIN' ? 'Administrador' : 'Cliente';
+  });
+  document.querySelectorAll('.admin-settings-only').forEach(elemento => {
+    elemento.classList.toggle('hidden', usuarioActivo?.rol !== 'ADMIN');
+  });
   const mobileBtn = document.getElementById('mobile-account-button');
   if (mobileBtn) {
     mobileBtn.querySelector('small').textContent = autenticado ? 'Mi cuenta' : 'Iniciar sesión';
@@ -1298,6 +1308,47 @@ async function cambiarPasswordCliente(event) {
   }
 }
 
+async function cambiarPasswordAdmin(event) {
+  event.preventDefault();
+  const formulario = event.currentTarget;
+  const estado = formulario.querySelector('[data-settings-feedback]');
+  const boton = formulario.querySelector('button[type="submit"]');
+  const mostrarEstado = (mensaje, error = false) => {
+    if (!estado) return;
+    estado.textContent = mensaje;
+    estado.classList.toggle('settings-feedback-error', Boolean(error));
+    estado.classList.toggle('settings-feedback-success', Boolean(mensaje) && !error);
+  };
+  if (!apiConectada || usuarioActivo?.rol !== 'ADMIN') {
+    mostrarEstado('Inicia sesión como administrador para cambiar la contraseña.', true);
+    return;
+  }
+  const actual = formulario.elements.namedItem('actual').value;
+  const nueva = formulario.elements.namedItem('nueva').value;
+  const confirmar = formulario.elements.namedItem('confirmar').value;
+  if (nueva !== confirmar) {
+    mostrarEstado('La confirmación no coincide con la nueva contraseña.', true);
+    return;
+  }
+  if (nueva.length < 8 || nueva.length > 200) {
+    mostrarEstado('La nueva contraseña debe tener entre 8 y 200 caracteres.', true);
+    return;
+  }
+  if (boton) boton.disabled = true;
+  mostrarEstado('Actualizando contraseña…');
+  try {
+    const respuesta = await solicitarAPI('password', { actual, nueva }, 'PATCH');
+    if (!respuesta.ok) throw new Error('La API no confirmó el cambio de contraseña.');
+    if (respuesta.csrfToken) csrfToken = respuesta.csrfToken;
+    formulario.reset();
+    mostrarEstado('Contraseña actualizada.');
+  } catch (error) {
+    mostrarEstado(error.message || 'No se pudo actualizar la contraseña.', true);
+  } finally {
+    if (boton) boton.disabled = false;
+  }
+}
+
 async function renderMisPedidos() {
   const contenedor = document.getElementById('cli-mis-pedidos');
   if (!contenedor) return;
@@ -1370,6 +1421,7 @@ function toggleAccountPanel(forceOpen) {
   const button = document.getElementById('btn-cuenta');
   if (!panel) return;
   const open = typeof forceOpen === 'boolean' ? forceOpen : panel.classList.contains('hidden');
+  if (!open) cerrarConfiguraciones();
   panel.classList.toggle('hidden', !open);
   button?.setAttribute('aria-expanded', String(open));
 }
@@ -1380,6 +1432,7 @@ function abrirConfiguraciones() {
     document.querySelector('.dashboard-menu-items')?.classList.add('hidden');
     const menu = document.getElementById('dashboard-session-menu');
     const button = document.getElementById('dashboard-menu-toggle');
+    document.getElementById('dashboard-settings-toggle')?.setAttribute('aria-expanded', 'true');
     menu?.classList.remove('hidden');
     button?.setAttribute('aria-expanded', 'true');
     posicionarMenuDashboard();
@@ -1387,11 +1440,14 @@ function abrirConfiguraciones() {
   }
   document.querySelector('.account-links')?.classList.add('hidden');
   document.querySelector('.account-settings')?.classList.remove('hidden');
+  document.getElementById('account-settings-toggle')?.setAttribute('aria-expanded', 'true');
 }
 
 function cerrarConfiguraciones() {
   document.querySelector('.account-settings')?.classList.add('hidden');
   document.querySelector('.account-links')?.classList.remove('hidden');
+  document.getElementById('account-settings-toggle')?.setAttribute('aria-expanded', 'false');
+  document.getElementById('dashboard-settings-toggle')?.setAttribute('aria-expanded', 'false');
   const dashboardSettings = document.querySelector('.dashboard-settings-panel');
   if (dashboardSettings) {
     dashboardSettings.classList.add('hidden');
@@ -1425,12 +1481,36 @@ function toggleDashboardMenu(forceOpen) {
   if (settings && !settings.classList.contains('hidden') && !open) {
     settings.classList.add('hidden');
     menu.querySelector('.dashboard-menu-items')?.classList.remove('hidden');
+    document.getElementById('dashboard-settings-toggle')?.setAttribute('aria-expanded', 'false');
   }
   menu.classList.toggle('hidden', !open);
   button?.setAttribute('aria-expanded', String(open));
   button?.setAttribute('aria-label', open ? 'Cerrar menú de sesión' : 'Abrir menú de sesión');
   if (open) posicionarMenuDashboard();
 }
+
+function manejarTeclaConfiguracion(event) {
+  if (event.key !== 'Escape' || document.body.classList.contains('login-modal-open')) return;
+  const dashboardSettings = document.querySelector('.dashboard-settings-panel');
+  if (dashboardSettings && !dashboardSettings.classList.contains('hidden')) {
+    cerrarConfiguraciones();
+    document.getElementById('dashboard-settings-toggle')?.focus();
+    return;
+  }
+  const dashboardMenu = document.getElementById('dashboard-session-menu');
+  if (dashboardMenu && !dashboardMenu.classList.contains('hidden')) {
+    toggleDashboardMenu(false);
+    document.getElementById('dashboard-menu-toggle')?.focus();
+    return;
+  }
+  const accountPanel = document.getElementById('account-panel');
+  if (accountPanel && !accountPanel.classList.contains('hidden')) {
+    toggleAccountPanel(false);
+    document.getElementById('btn-cuenta')?.focus();
+  }
+}
+
+document.addEventListener('keydown', manejarTeclaConfiguracion);
 
 document.addEventListener('click', event => {
   const menu = document.getElementById('dashboard-session-menu');
@@ -1522,12 +1602,13 @@ function aplicarTema(tema) {
     button.setAttribute('aria-label', claro ? 'Activar modo oscuro' : 'Activar modo claro');
     button.setAttribute('aria-pressed', String(claro));
   });
-  const dashboardThemeButton = document.getElementById('dashboard-theme-toggle');
-  if (dashboardThemeButton) {
-    dashboardThemeButton.querySelector('.dashboard-theme-icon').textContent = claro ? '☀' : '☾';
-    dashboardThemeButton.querySelector('.dashboard-theme-label').textContent = claro ? 'Activar modo oscuro' : 'Activar modo claro';
-    dashboardThemeButton.setAttribute('aria-pressed', String(claro));
-  }
+  document.querySelectorAll('#dashboard-theme-toggle, #account-theme-toggle').forEach(button => {
+    const icon = button.querySelector('span:first-child');
+    const label = button.querySelector('.dashboard-theme-label, .settings-theme-label');
+    if (icon) icon.textContent = claro ? '☀' : '☾';
+    if (label) label.textContent = claro ? 'Activar modo oscuro' : 'Activar modo claro';
+    button.setAttribute('aria-pressed', String(claro));
+  });
 }
 
 function toggleTheme() {

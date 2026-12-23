@@ -22,13 +22,37 @@
         <div class="dashboard-menu-items">
           <button type="button" onclick="cerrarSesionAdmin()"><span aria-hidden="true">↪</span>Cerrar sesión</button>
           <a href="index.html" target="_blank" rel="noopener noreferrer"><span aria-hidden="true">↗</span>Abrir página</a>
-          <button type="button" onclick="abrirConfiguraciones()"><span aria-hidden="true">⚙</span>Configuración</button>
-          <button id="dashboard-theme-toggle" type="button" aria-pressed="false" onclick="toggleTheme()"><span class="dashboard-theme-icon" aria-hidden="true">☾</span><span class="dashboard-theme-label">Activar modo claro</span></button>
+          <button id="dashboard-settings-toggle" type="button" aria-expanded="false" aria-controls="dashboard-settings-panel" onclick="abrirConfiguraciones()"><span aria-hidden="true">⚙</span>Configuración</button>
         </div>
-        <div class="dashboard-settings-panel hidden">
+        <div id="dashboard-settings-panel" class="dashboard-settings-panel hidden" aria-label="Configuración de cuenta">
           <button type="button" class="dashboard-settings-back" onclick="cerrarConfiguraciones()">‹ Volver al menú</button>
           <h3>Configuración</h3>
-          <label class="account-photo-upload">Foto de perfil<input type="file" accept="image/jpeg,image/png,image/webp" onchange="actualizarFotoPerfil(event)"><small>JPG, PNG o WebP · máximo 3 MB</small></label>
+          <section class="settings-section" aria-labelledby="dashboard-settings-account-title">
+            <h4 id="dashboard-settings-account-title">Cuenta</h4>
+            <div class="settings-account-summary">
+              <img class="settings-avatar" alt="Foto actual del perfil">
+              <dl class="settings-account-details">
+                <div><dt>Usuario</dt><dd data-settings-account-name></dd></div>
+                <div><dt>Tipo de cuenta</dt><dd data-settings-account-role></dd></div>
+              </dl>
+            </div>
+            <label class="account-photo-upload">Foto de perfil<input type="file" accept="image/jpeg,image/png,image/webp" onchange="actualizarFotoPerfil(event)"><small>JPG, PNG o WebP · máximo 3 MB</small></label>
+          </section>
+          <section class="settings-section" aria-labelledby="dashboard-settings-security-title">
+            <h4 id="dashboard-settings-security-title">Seguridad</h4>
+            <form class="settings-password-form" onsubmit="cambiarPasswordAdmin(event)">
+              <label class="form-group">Contraseña actual<input name="actual" type="password" autocomplete="current-password" required></label>
+              <label class="form-group">Nueva contraseña<input name="nueva" type="password" autocomplete="new-password" minlength="8" maxlength="200" required></label>
+              <label class="form-group">Confirmar contraseña<input name="confirmar" type="password" autocomplete="new-password" minlength="8" maxlength="200" required></label>
+              <button class="btn btn-outline btn-sm" type="submit">Actualizar contraseña</button>
+              <p class="settings-feedback" data-settings-feedback role="status" aria-live="polite"></p>
+            </form>
+          </section>
+          <section class="settings-section" aria-labelledby="dashboard-settings-appearance-title">
+            <h4 id="dashboard-settings-appearance-title">Apariencia</h4>
+            <button id="dashboard-theme-toggle" class="settings-theme-button" type="button" aria-pressed="false" onclick="toggleTheme()"><span class="dashboard-theme-icon" aria-hidden="true">☾</span><span class="dashboard-theme-label">Activar modo claro</span></button>
+            <small>El tema se guarda en este navegador.</small>
+          </section>
         </div>
       </div>
     </div>
