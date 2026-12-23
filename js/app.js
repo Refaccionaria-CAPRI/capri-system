@@ -1302,9 +1302,17 @@ function mostrarPanelLogin(panel) {
   document.getElementById('tab-registro')?.classList.toggle('active', esRegistro);
   document.getElementById('tab-login')?.setAttribute('aria-selected', String(esLogin));
   document.getElementById('tab-registro')?.setAttribute('aria-selected', String(esRegistro));
-  const titulos = { login: 'login-titulo', registro: 'registro-titulo', recuperar: 'recuperar-titulo', restablecer: 'restablecer-titulo' };
+  const titulos = {
+    login: ['Bienvenido de nuevo', 'Ingresa con tu usuario y contraseña para continuar.'],
+    registro: ['Crea tu cuenta', 'Registra tus datos para realizar tus pedidos en Capri.'],
+    recuperar: ['Recupera tu contraseña', 'Escribe el correo de tu cuenta Capri y te enviaremos un enlace para crear una nueva contraseña.'],
+    restablecer: ['Crea una nueva contraseña', 'Escribe la nueva contraseña de tu cuenta Capri. El enlace solo puede usarse una vez.']
+  };
+  const [titulo, descripcion] = titulos[panel] || titulos.login;
+  document.getElementById('login-titulo').textContent = titulo;
+  document.getElementById('login-descripcion').textContent = descripcion;
   document.querySelector('#pantalla-login [role="dialog"]')
-    ?.setAttribute('aria-labelledby', titulos[panel] || 'login-titulo');
+    ?.setAttribute('aria-labelledby', 'login-titulo');
 }
 
 function cambiarPestanaLogin(pestana) {

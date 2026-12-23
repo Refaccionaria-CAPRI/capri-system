@@ -1,0 +1,24 @@
+CAPRI - NOTAS COMPARTIDAS
+========================
+
+Usa este archivo para compartir decisiones, pendientes e informacion importante
+entre sesiones. Agrega fecha a las notas y elimina o actualiza las que ya no
+esten vigentes.
+
+Seguridad
+---------
+- No guardar contrasenas, tokens, llaves privadas ni datos personales aqui.
+- Los secretos del servidor van en api/config.local.php; no compartir ni subir
+  ese archivo.
+
+Estado del proyecto al 2026-12-23
+---------------------------------
+- Rama local: Diederik, sincronizada con origin/Diederik en f5df96c.
+- Recuperacion de contrasena por correo: codigo incluido; falta aplicar
+  db/migrations/010_recuperacion_password.sql y configurar SMTP en
+  api/config.local.php para usar el envio real.
+- Inicio con Google/Facebook: pendiente; requiere dominio HTTPS y registrar
+  aplicaciones OAuth en Google y Meta.
+- Hay cambios locales sin commit en README.md, api/index.php, css/styles.css,
+  index.html y js/app.js. Revisarlos y conservarlos antes de publicar.
+- .github-upload/ y debug.log siguen sin seguimiento; no incluirlos sin revisar.

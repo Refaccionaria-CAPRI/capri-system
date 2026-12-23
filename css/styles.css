@@ -400,11 +400,19 @@
     box-shadow: 0 28px 90px rgba(0, 0, 0, 0.58), 0 0 38px rgba(220, 38, 38, 0.12);
     animation: login-card-enter .2s ease-out both;
   }
+  .login-intro {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 18px;
+  }
+  .login-intro-copy { min-width: 0; }
   .login-brand {
     display: flex;
     align-items: center;
-    gap: 11px;
-    margin-bottom: 22px;
+    gap: 8px;
+    flex: 0 0 auto;
   }
   .login-brand-mark {
     display: grid;
@@ -421,18 +429,15 @@
   }
   .login-brand-logo {
     display: block;
-    width: 138px;
-    height: 82px;
+    width: 104px;
+    height: 62px;
     border-radius: 8px;
     background: transparent;
     object-fit: contain;
   }
-  .login-brand-copy { display: grid; gap: 2px; }
-  .login-brand-copy strong { font-size: .9rem; letter-spacing: .12em; }
-  .login-brand-copy small { color: var(--muted); font-size: .76rem; }
   .login-card:focus { outline: none; }
   .login-card h2 {
-    margin: 0 0 8px;
+    margin: 0 0 6px;
     color: var(--text);
     font-size: 1.55rem;
     letter-spacing: -.025em;
@@ -443,7 +448,7 @@
     font-size: .88rem;
     text-align: left;
     line-height: 1.5;
-    margin: 0 0 22px;
+    margin: 0;
   }
   .login-form .form-group { margin-bottom: 16px; }
   .login-form input { min-height: 46px; }
@@ -519,7 +524,7 @@
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 6px;
-    margin: 0 0 26px;
+    margin: 0 0 20px;
     padding: 4px;
     border: 1px solid var(--border);
     border-radius: 10px;
@@ -544,8 +549,10 @@
   @media (max-width: 480px) {
     .login-screen { padding: 12px; }
     .login-card { max-height: calc(100vh - 24px); padding: 24px 20px 22px; border-radius: 15px; }
-    .login-brand { margin-bottom: 18px; }
-    .login-tabs { margin-bottom: 22px; }
+    .login-intro { gap: 10px; margin-bottom: 16px; }
+    .login-brand { gap: 0; }
+    .login-brand-logo { width: 72px; height: 48px; }
+    .login-tabs { margin-bottom: 18px; }
     .login-card h2 { font-size: 1.4rem; }
   }
   @media (prefers-reduced-motion: reduce) {

@@ -1125,10 +1125,10 @@ try {
         }
         $ip = ipCliente();
         try {
-            $cuentaFallos = $pdo->prepare('SELECT COUNT(*) FROM INTENTOS_LOGIN WHERE IP = ? AND USUARIO = ? AND EXITOSO = 0 AND FECHA_INTENTO >= (NOW() - INTERVAL 15 MINUTE)');
+            $cuentaFallos = $pdo->prepare('SELECT COUNT(*) FROM INTENTOS_LOGIN WHERE IP = ? AND USUARIO = ? AND EXITOSO = 0 AND FECHA_INTENTO >= (NOW() - INTERVAL 5 MINUTE)');
             $cuentaFallos->execute([$ip, strtolower($usuarioLogin)]);
             $fallosUsuario = (int)$cuentaFallos->fetchColumn();
-            $cuentaFallosIp = $pdo->prepare('SELECT COUNT(*) FROM INTENTOS_LOGIN WHERE IP = ? AND EXITOSO = 0 AND FECHA_INTENTO >= (NOW() - INTERVAL 15 MINUTE)');
+            $cuentaFallosIp = $pdo->prepare('SELECT COUNT(*) FROM INTENTOS_LOGIN WHERE IP = ? AND EXITOSO = 0 AND FECHA_INTENTO >= (NOW() - INTERVAL 5 MINUTE)');
             $cuentaFallosIp->execute([$ip]);
             $fallosIp = (int)$cuentaFallosIp->fetchColumn();
         } catch (PDOException $e) {
@@ -1136,8 +1136,8 @@ try {
             responder(503, ['error' => 'El control de seguridad del inicio de sesión no está disponible. Aplica la migración 004_seguridad_login.sql.']);
         }
         if ($fallosUsuario >= 5 || $fallosIp >= 20) {
-            header('Retry-After: 900');
-            responder(429, ['error' => 'Demasiados intentos fallidos. Espera 15 minutos antes de volver a intentarlo.']);
+            header('Retry-After: 300');
+            responder(429, ['error' => 'Demasiados intentos fallidos. Espera 5 minutos antes de volver a intentarlo.']);
         }
         $stmt = $pdo->prepare("SELECT U.ID_USUARIO, U.NOMBRE_USUARIO, U.PASSWORD_HASH, U.ROL, U.ID_CLIENTE, C.NOMBRE_CLIENTE, C.CORREO_CLIENTE, C.RFC_CLIENTE, C.CONTACTO_CLIENTE, C.DIRECCION_CLIENTE FROM USUARIOS U LEFT JOIN CLIENTES C ON C.ID_CLIENTE = U.ID_CLIENTE WHERE U.NOMBRE_USUARIO = ? AND U.ESTADO = 1 LIMIT 1");
         $stmt->execute([$usuarioLogin]);
