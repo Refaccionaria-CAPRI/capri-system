@@ -13,24 +13,27 @@ Seguridad
 
 Estado del proyecto al 2026-12-23
 ---------------------------------
-- Rama local: luis, sincronizada con origin/luis en ea6a130 antes de los
-  cambios locales de registro.
+- Rama local: luis; actualizada localmente con origin/Diederik 226cdb9 (perfil
+  integral del cliente). El merge no se ha publicado.
 - Registro: formulario con nombre, apellido, correo, contrasena, confirmacion
   y Google reCAPTCHA v2; el backend crea cuentas pendientes, envia un enlace
   de verificacion de 24 horas y bloquea el inicio de sesion hasta confirmarlo.
 - Para activar el registro en una base existente, aplicar
   db/migrations/011_verificacion_email.sql. En una base nueva, el esquema ya
   contiene la columna de verificacion.
+- Perfil integral: foto persistente, datos fiscales y cambio de correo
+  verificado. La migracion correspondiente es
+  db/migrations/012_perfil_integral.sql; se renumero porque 011 ya se usa para
+  la verificacion de registro.
 - Pendiente para probarlo: dominio HTTPS registrado en reCAPTCHA, site key,
   secret key y SMTP habilitado con remitente autorizado. Guardar los secretos
   solo en api/config.local.php; no pegarlos en el chat ni subirlos a Git.
 - En desarrollo con SMTP deshabilitado, los correos y enlaces activos se
   escriben en el archivo de log configurado o en el temporal del sistema.
-- El codigo local del registro aun no esta publicado. Revisar y conservar los
-  cambios sin commit antes de sincronizar o publicar.
+- La integración local agrega foto de perfil, datos fiscales y cambio de correo
+  con verificación; falta aplicar la migración 012 en bases existentes.
 - Inicio con Google/Facebook: pendiente; requiere dominio HTTPS y registrar
   aplicaciones OAuth en Google y Meta.
-- Hay cambios locales sin commit en .htaccess, README.md, api/config.example.php,
-  api/index.php, css/styles.css, db/schema.mariadb.sql, index.html y js/app.js;
-  tambien se agrego db/migrations/011_verificacion_email.sql.
+- Los cambios del registro se publicaron en 795850e; los cambios del perfil
+  de Diederik quedaron integrados localmente en luis.
 - .github-upload/ y debug.log siguen sin seguimiento; no incluirlos sin revisar.

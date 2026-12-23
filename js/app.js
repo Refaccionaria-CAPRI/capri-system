@@ -67,6 +67,7 @@ const MAX_PARTIDAS_OC = 100;
 let focoAnteriorLogin = null;
 let captchaRegistroWidget = null;
 let captchaRegistroToken = '';
+let captchaRegistroOpcional = false;
 let promesaCargaRecaptcha = null;
 let preparandoCaptchaRegistro = false;
 let correoRegistroPendiente = '';
@@ -1698,6 +1699,45 @@ function alternarVisibilidadContrasena(inputId, boton) {
   actualizarVisibilidadContrasena(input, boton, input.type === 'password');
 }
 
+function actualizarRequisitosPasswordRegistro() {
+  const input = document.getElementById('reg-password');
+  const requisitos = document.getElementById('reg-password-requirements');
+  if (!input || !requisitos) return;
+  const password = input.value;
+  requisitos.classList.toggle('hidden', password.length === 0);
+  const validaciones = {
+    length: password.length >= 8,
+    uppercase: /[A-ZÁÉÍÓÚÜÑ]/.test(password),
+    number: /[0-9]/.test(password)
+  };
+  requisitos.querySelectorAll('[data-password-rule]').forEach(regla => {
+    regla.classList.toggle('is-valid', Boolean(validaciones[regla.dataset.passwordRule]));
+  });
+}
+
+function validarConfirmacionPasswordRegistro() {
+  const password = document.getElementById('reg-password');
+  const confirmacion = document.getElementById('reg-password-confirm');
+  const mensaje = document.getElementById('reg-password-confirm-hint');
+  if (!password || !confirmacion) return false;
+  const tieneValor = confirmacion.value.length > 0;
+  const coincide = confirmacion.value === password.value;
+  const textoError = tieneValor && !coincide ? 'Las contraseñas no coinciden.' : '';
+  confirmacion.setCustomValidity(textoError);
+  if (mensaje) {
+    mensaje.textContent = textoError;
+    mensaje.classList.toggle('hidden', !textoError);
+  }
+  return coincide;
+}
+
+function mostrarEstadoLogin(mensaje, esError = false) {
+  const estado = document.getElementById('login-hint');
+  if (!estado) return;
+  estado.textContent = mensaje;
+  estado.classList.toggle('is-error', esError);
+}
+
 function mostrarPanelLogin(panel) {
   const paneles = { login: 'panel-login', registro: 'panel-registro', recuperar: 'panel-recuperar', restablecer: 'panel-restablecer' };
   Object.entries(paneles).forEach(([clave, id]) => {
@@ -1721,6 +1761,12 @@ function mostrarPanelLogin(panel) {
   document.getElementById('login-descripcion').textContent = descripcion;
   document.querySelector('#pantalla-login [role="dialog"]')
     ?.setAttribute('aria-labelledby', 'login-titulo');
+  if (esLogin) {
+    const estado = document.getElementById('login-hint');
+    if (estado?.classList.contains('is-error')) {
+      mostrarEstadoLogin('Inicia sesión con las credenciales configuradas para tu cuenta Capri.');
+    }
+  }
   if (esRegistro) prepararCaptchaRegistro();
 }
 
@@ -1762,6 +1808,10 @@ async function prepararCaptchaRegistro() {
   const estado = document.getElementById('reg-captcha-status');
   const boton = document.getElementById('reg-submit');
   if (!contenedor || !estado || !boton) return;
+  captchaRegistroOpcional = false;
+  const etiquetaCaptcha = contenedor.previousElementSibling;
+  etiquetaCaptcha?.classList.remove('hidden');
+  contenedor.classList.remove('hidden');
   if (!apiConectada) {
     estado.textContent = 'Conecta la API Capri para cargar la verificación de seguridad.';
     boton.disabled = true;
@@ -1773,8 +1823,17 @@ async function prepararCaptchaRegistro() {
   estado.textContent = 'Preparando verificación de seguridad…';
   try {
     const configuracion = await solicitarAPI('registro/config');
+    captchaRegistroOpcional = configuracion.captcha?.localSinCaptcha === true;
+    if (captchaRegistroOpcional) {
+      contenedor.replaceChildren();
+      etiquetaCaptcha?.classList.add('hidden');
+      contenedor.classList.add('hidden');
+      estado.textContent = 'CAPTCHA omitido únicamente en esta instalación local.';
+      boton.disabled = false;
+      return;
+    }
     if (!configuracion.captcha?.habilitado || !configuracion.captcha.siteKey) {
-      estado.textContent = 'Google reCAPTCHA no está configurado en el servidor.';
+      estado.textContent = 'Google reCAPTCHA no está configurado. El registro solo está habilitado en localhost.';
       boton.disabled = true;
       return;
     }
@@ -1827,7 +1886,7 @@ function reiniciarCaptchaRegistro() {
     window.grecaptcha.reset(captchaRegistroWidget);
   }
   const boton = document.getElementById('reg-submit');
-  if (boton) boton.disabled = true;
+  if (boton) boton.disabled = !captchaRegistroOpcional;
 }
 
 async function solicitarRecuperacionPassword(event) {
@@ -1883,8 +1942,14 @@ async function restablecerPassword(event) {
 
 async function registrarCliente(event) {
   event.preventDefault();
+  const formulario = event.currentTarget;
+  const estado = document.getElementById('registro-status');
+  const boton = formulario.querySelector('button[type="submit"]');
   if (!apiConectada) {
-    toast('Sin conexión con MariaDB no es posible crear cuentas.');
+    if (estado) {
+      estado.textContent = 'Sin conexión con MariaDB no es posible crear cuentas.';
+      estado.classList.remove('hidden');
+    }
     return;
   }
   const nombre = document.getElementById('reg-nombre').value.trim();
@@ -1892,16 +1957,25 @@ async function registrarCliente(event) {
   const email = document.getElementById('reg-email').value.trim().toLowerCase();
   const password = document.getElementById('reg-password').value;
   const confirmacion = document.getElementById('reg-password-confirm').value;
-  const estado = document.getElementById('registro-status');
-  const boton = event.target.querySelector('button[type="submit"]');
+  const emailInput = document.getElementById('reg-email');
+  const confirmacionInput = document.getElementById('reg-password-confirm');
+  if (!emailInput.checkValidity()) {
+    emailInput.reportValidity();
+    return;
+  }
   if (password !== confirmacion) {
+    validarConfirmacionPasswordRegistro();
+    confirmacionInput.reportValidity();
+    return;
+  }
+  if (password.length < 8 || password.length > 200 || !/[A-ZÁÉÍÓÚÜÑ]/.test(password) || !/[0-9]/.test(password)) {
     if (estado) {
-      estado.textContent = 'Las contraseñas no coinciden.';
+      estado.textContent = 'La contraseña debe tener entre 8 y 200 caracteres, incluir una mayúscula y un número.';
       estado.classList.remove('hidden');
     }
     return;
   }
-  if (!captchaRegistroToken) {
+  if (!captchaRegistroOpcional && !captchaRegistroToken) {
     if (estado) {
       estado.textContent = 'Completa reCAPTCHA antes de crear tu cuenta.';
       estado.classList.remove('hidden');
@@ -1916,7 +1990,9 @@ async function registrarCliente(event) {
     const respuesta = await solicitarAPI('clientes', {
       nombre, apellido, email, password, confirmacion, captchaToken: captchaRegistroToken
     }, 'POST');
-    event.target.reset();
+    formulario.reset();
+    actualizarRequisitosPasswordRegistro();
+    validarConfirmacionPasswordRegistro();
     document.getElementById('reg-email').value = email;
     if (estado) {
       estado.textContent = respuesta.mensaje || 'Cuenta creada. Revisa tu correo para activarla antes de iniciar sesión.';
@@ -1947,9 +2023,17 @@ async function reenviarVerificacionRegistro() {
     }
     return;
   }
-  if (!email || !captchaRegistroToken) {
+  const emailInput = document.getElementById('reg-email');
+  if (!email || !emailInput.checkValidity()) {
     if (estado) {
-      estado.textContent = !email ? 'Escribe el correo de la cuenta.' : 'Completa reCAPTCHA antes de reenviar.';
+      estado.textContent = !email ? 'Escribe el correo de la cuenta.' : 'Escribe un correo electrónico válido.';
+      estado.classList.remove('hidden');
+    }
+    return;
+  }
+  if (!captchaRegistroOpcional && !captchaRegistroToken) {
+    if (estado) {
+      estado.textContent = 'Completa reCAPTCHA antes de reenviar.';
       estado.classList.remove('hidden');
     }
     return;
@@ -2068,20 +2152,36 @@ function cerrarCarritoSiFondo(event) {
 }
 
 async function verificarAccesoAdmin() {
+  const usuarioInput = document.getElementById('adm-usuario');
+  const passwordInput = document.getElementById('adm-password');
+  const boton = document.querySelector('#panel-login button[type="submit"]');
+  const u = usuarioInput.value.trim();
+  const p = passwordInput.value;
   if (!apiConectada) {
-    toast('Sin conexión con MariaDB no es posible iniciar sesión.');
+    mostrarEstadoLogin('Sin conexión con MariaDB: el inicio de sesión no está disponible.', true);
     return;
   }
-  const u = document.getElementById('adm-usuario').value.trim();
-  const p = document.getElementById('adm-password').value;
+  if (u.includes('@') && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(u)) {
+    mostrarEstadoLogin('Escribe un correo electrónico válido o el nombre de usuario configurado.', true);
+    usuarioInput.focus();
+    return;
+  }
+  if (!u || u.length > 100 || !p || p.length > 200) {
+    mostrarEstadoLogin('Revisa el usuario y la contraseña e inténtalo de nuevo.', true);
+    return;
+  }
   let sesion;
+  if (boton) boton.disabled = true;
+  mostrarEstadoLogin('Validando tus credenciales…');
   try {
     sesion = await solicitarAPI('login', { usuario: u, password: p }, 'POST');
     aplicarDatosSesion(sesion);
   } catch (error) {
-    toast(error.message);
+    mostrarEstadoLogin(error.message || 'No se pudo iniciar sesión. Inténtalo de nuevo.', true);
+    if (boton) boton.disabled = false;
     return;
   }
+  if (boton) boton.disabled = false;
   if (sesion.rol === 'CLIENTE') {
     cerrarLogin();
     actualizarPanelCuenta();

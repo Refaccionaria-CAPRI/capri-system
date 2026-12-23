@@ -109,7 +109,7 @@
     </div>
     <div id="panel-login" role="tabpanel" aria-labelledby="tab-login">
       <form class="login-form" onsubmit="event.preventDefault(); verificarAccesoAdmin()">
-        <div class="form-group"><label for="adm-usuario">Usuario o correo electrónico</label><input type="text" id="adm-usuario" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="Tu usuario o correo" required></div>
+        <div class="form-group"><label for="adm-usuario">Usuario o correo electrónico</label><input type="text" id="adm-usuario" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="100" placeholder="Tu usuario o correo" aria-describedby="login-hint" required></div>
         <div class="form-group">
           <label for="adm-password">Contraseña</label>
           <div class="password-field"><input type="password" id="adm-password" autocomplete="current-password" placeholder="Tu contraseña" required><button id="adm-password-toggle" class="password-toggle" type="button" aria-label="Mostrar contraseña" aria-controls="adm-password" aria-pressed="false" onclick="alternarVisibilidadContrasena('adm-password', this)"><span class="password-toggle-text">Mostrar</span></button></div>
@@ -134,11 +134,17 @@
         <div class="form-group"><label for="reg-email">Correo electrónico</label><input id="reg-email" type="email" autocomplete="email" maxlength="100" required></div>
         <div class="form-group">
           <label for="reg-password">Contraseña</label>
-          <div class="password-field"><input id="reg-password" type="password" autocomplete="new-password" minlength="8" maxlength="200" required><button id="reg-password-toggle" class="password-toggle" type="button" aria-label="Mostrar contraseña" aria-controls="reg-password" aria-pressed="false" onclick="alternarVisibilidadContrasena('reg-password', this)"><span class="password-toggle-text">Mostrar</span></button></div>
+          <div class="password-field"><input id="reg-password" type="password" autocomplete="new-password" minlength="8" maxlength="200" oninput="actualizarRequisitosPasswordRegistro(); validarConfirmacionPasswordRegistro()" required><button id="reg-password-toggle" class="password-toggle" type="button" aria-label="Mostrar contraseña" aria-controls="reg-password" aria-pressed="false" onclick="alternarVisibilidadContrasena('reg-password', this)"><span class="password-toggle-text">Mostrar</span></button></div>
+          <ul id="reg-password-requirements" class="password-requirements hidden" aria-label="Requisitos de contraseña">
+            <li data-password-rule="length">Al menos 8 caracteres</li>
+            <li data-password-rule="uppercase">Al menos una mayúscula</li>
+            <li data-password-rule="number">Al menos un número</li>
+          </ul>
         </div>
         <div class="form-group">
           <label for="reg-password-confirm">Confirmar contraseña</label>
-          <div class="password-field"><input id="reg-password-confirm" type="password" autocomplete="new-password" minlength="8" maxlength="200" required><button id="reg-password-confirm-toggle" class="password-toggle" type="button" aria-label="Mostrar contraseña" aria-controls="reg-password-confirm" aria-pressed="false" onclick="alternarVisibilidadContrasena('reg-password-confirm', this)"><span class="password-toggle-text">Mostrar</span></button></div>
+          <div class="password-field"><input id="reg-password-confirm" type="password" autocomplete="new-password" minlength="8" maxlength="200" aria-describedby="reg-password-confirm-hint" oninput="validarConfirmacionPasswordRegistro()" required><button id="reg-password-confirm-toggle" class="password-toggle" type="button" aria-label="Mostrar contraseña" aria-controls="reg-password-confirm" aria-pressed="false" onclick="alternarVisibilidadContrasena('reg-password-confirm', this)"><span class="password-toggle-text">Mostrar</span></button></div>
+          <p id="reg-password-confirm-hint" class="password-match-hint hidden" aria-live="polite"></p>
         </div>
         <div class="form-group">
           <label>Verificación de seguridad</label>

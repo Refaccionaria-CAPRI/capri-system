@@ -222,7 +222,7 @@ function obtenerPerfilCliente(PDO $pdo, array $user): array
             ];
         }
     } catch (PDOException $e) {
-        // La migración 011_perfil_integral.sql aún no se aplica: el resto del perfil sigue disponible.
+        // La migración 012_perfil_integral.sql aún no se aplica: el resto del perfil sigue disponible.
         $correoPendiente = null;
     }
 
@@ -537,13 +537,28 @@ function configRecaptcha(array $config): array
         'site_key' => $siteKey,
         'secret_key' => $secretKey,
         'dominios' => $dominios,
+        'permitir_sin_captcha_local' => !array_key_exists('permitir_sin_captcha_local', $recaptcha)
+            || !empty($recaptcha['permitir_sin_captcha_local']),
     ];
+}
+
+function solicitudLocalSegura(): bool
+{
+    $hostsLocales = ['localhost', '127.0.0.1', '::1', '[::1]'];
+    $hostSolicitud = strtolower((string)parse_url('http://' . (string)($_SERVER['HTTP_HOST'] ?? ''), PHP_URL_HOST));
+    $hostServidor = strtolower(trim((string)($_SERVER['SERVER_NAME'] ?? '')));
+    $ipRemota = trim((string)($_SERVER['REMOTE_ADDR'] ?? ''));
+    $esLoopback = $ipRemota === '::1' || $ipRemota === '127.0.0.1' || str_starts_with($ipRemota, '127.');
+    return in_array($hostSolicitud, $hostsLocales, true)
+        && in_array($hostServidor, $hostsLocales, true)
+        && $esLoopback;
 }
 
 function verificarRecaptcha(array $config, string $token, string $ip): void
 {
     $recaptcha = configRecaptcha($config);
     if (!$recaptcha['habilitado']) {
+        if ($recaptcha['permitir_sin_captcha_local'] && solicitudLocalSegura()) return;
         responder(503, ['error' => 'Google reCAPTCHA no está configurado. Completa la configuración local del servidor.']);
     }
     if ($token === '' || strlen($token) > 4096) {
@@ -1392,10 +1407,14 @@ try {
 
     if ($method === 'GET' && $route === 'registro/config') {
         $recaptcha = configRecaptcha($config);
+        $sinCaptchaLocal = !$recaptcha['habilitado']
+            && $recaptcha['permitir_sin_captcha_local']
+            && solicitudLocalSegura();
         responder(200, [
             'captcha' => [
                 'habilitado' => $recaptcha['habilitado'],
                 'siteKey' => $recaptcha['habilitado'] ? $recaptcha['site_key'] : '',
+                'localSinCaptcha' => $sinCaptchaLocal,
             ],
         ]);
     }
@@ -1479,8 +1498,11 @@ try {
         $input = obtenerJson();
         $usuarioLogin = trim((string)($input['usuario'] ?? ''));
         $passwordLogin = (string)($input['password'] ?? '');
-        if ($usuarioLogin === '' || strlen($usuarioLogin) > 100 || strlen($passwordLogin) > 200) {
+        if ($usuarioLogin === '' || strlen($usuarioLogin) > 100 || $passwordLogin === '' || strlen($passwordLogin) > 200) {
             responder(422, ['error' => 'El usuario o la contraseña no tienen un formato válido.']);
+        }
+        if (str_contains($usuarioLogin, '@') && !filter_var($usuarioLogin, FILTER_VALIDATE_EMAIL)) {
+            responder(422, ['error' => 'Escribe un correo electrónico válido o el nombre de usuario configurado.']);
         }
         $ip = ipCliente();
         try {
@@ -1498,8 +1520,8 @@ try {
             header('Retry-After: 900');
             responder(429, ['error' => 'Demasiados intentos fallidos. Espera 15 minutos antes de volver a intentarlo.']);
         }
-        $stmt = $pdo->prepare("SELECT U.ID_USUARIO, U.NOMBRE_USUARIO, U.PASSWORD_HASH, U.EMAIL_VERIFICADO, U.ROL, U.ID_CLIENTE, U.FOTO_PERFIL, C.NOMBRE_CLIENTE, C.CORREO_CLIENTE, C.RFC_CLIENTE, C.CONTACTO_CLIENTE, C.DIRECCION_CLIENTE FROM USUARIOS U LEFT JOIN CLIENTES C ON C.ID_CLIENTE = U.ID_CLIENTE WHERE U.NOMBRE_USUARIO = ? AND U.ESTADO = 1 LIMIT 1");
-        $stmt->execute([$usuarioLogin]);
+        $stmt = $pdo->prepare("SELECT U.ID_USUARIO, U.NOMBRE_USUARIO, U.PASSWORD_HASH, U.EMAIL_VERIFICADO, U.ROL, U.ID_CLIENTE, U.FOTO_PERFIL, C.NOMBRE_CLIENTE, C.CORREO_CLIENTE, C.RFC_CLIENTE, C.CONTACTO_CLIENTE, C.DIRECCION_CLIENTE FROM USUARIOS U LEFT JOIN CLIENTES C ON C.ID_CLIENTE = U.ID_CLIENTE WHERE (U.NOMBRE_USUARIO = ? OR C.CORREO_CLIENTE = ?) AND U.ESTADO = 1 LIMIT 1");
+        $stmt->execute([$usuarioLogin, $usuarioLogin]);
         $user = $stmt->fetch();
         $exito = $user && password_verify($passwordLogin, (string)$user['PASSWORD_HASH']);
         try {
@@ -1521,7 +1543,7 @@ try {
             }
         }
         if (!$exito) {
-            responder(401, ['error' => 'Usuario o contraseña incorrectos.']);
+            responder(401, ['error' => 'Usuario inexistente o contraseña incorrecta.']);
         }
         if ($user['ROL'] === 'CLIENTE' && (int)$user['EMAIL_VERIFICADO'] !== 1) {
             responder(403, ['error' => 'Confirma tu correo desde el enlace que enviamos antes de iniciar sesión.']);
@@ -1565,6 +1587,9 @@ try {
         }
         if ($nombre === '' || $apellido === '' || strlen($name) > 80 || !filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($email) > 100 || strlen($password) < 8 || strlen($password) > 200) {
             responder(422, ['error' => 'Completa los datos y usa una contraseña de entre 8 y 200 caracteres.']);
+        }
+        if (preg_match('/[A-ZÁÉÍÓÚÜÑ]/u', $password) !== 1 || preg_match('/[0-9]/', $password) !== 1) {
+            responder(422, ['error' => 'La contraseña debe incluir al menos una mayúscula y un número.']);
         }
         $ip = ipCliente();
         verificarRecaptcha($config, $captchaToken, $ip);
@@ -1831,7 +1856,7 @@ try {
             }
         } catch (PDOException $e) {
             error_log('[Capri API] Cambio de correo no disponible: ' . $e->getMessage());
-            responder(503, ['error' => 'El cambio de correo no está disponible. Aplica la migración 011_perfil_integral.sql.']);
+            responder(503, ['error' => 'El cambio de correo no está disponible. Aplica la migración 012_perfil_integral.sql.']);
         }
 
         $token = bin2hex(random_bytes(32));
@@ -1848,7 +1873,7 @@ try {
             if ($pdo->inTransaction()) $pdo->rollBack();
             if ($e instanceof PDOException) {
                 error_log('[Capri API] No se pudo crear el token de cambio de correo: ' . $e->getMessage());
-                responder(503, ['error' => 'El cambio de correo no está disponible. Aplica la migración 011_perfil_integral.sql.']);
+                responder(503, ['error' => 'El cambio de correo no está disponible. Aplica la migración 012_perfil_integral.sql.']);
             }
             throw $e;
         }
@@ -1943,7 +1968,7 @@ try {
                 responder(409, ['error' => 'Ese correo ya está registrado en otra cuenta. Solicita otro correo.']);
             }
             error_log('[Capri API] Confirmación de cambio de correo no disponible: ' . $e->getMessage());
-            responder(503, ['error' => 'El cambio de correo no está disponible. Aplica la migración 011_perfil_integral.sql.']);
+            responder(503, ['error' => 'El cambio de correo no está disponible. Aplica la migración 012_perfil_integral.sql.']);
         } catch (Throwable $e) {
             if ($pdo->inTransaction()) $pdo->rollBack();
             throw $e;
