@@ -133,6 +133,12 @@ function urlImagenProducto(ruta) {
   if (/^(data:|https?:\/\/|\/)/i.test(String(ruta || ''))) return ruta;
   return `${window.location.pathname.split('/').includes('pages') ? '../' : ''}${ruta}`;
 }
+function urlFotoPerfil(ruta) {
+  const valor = String(ruta || '').trim();
+  if (!valor) return FOTO_PERFIL_DEFAULT;
+  if (/^(data:|https?:\/\/|\/)/i.test(valor)) return valor;
+  return `${window.location.pathname.split('/').includes('pages') ? '../' : ''}${valor}`;
+}
 
 function cambiarImagenProducto(id, indice) {
   indiceImagenProducto[id] = indice;
@@ -820,7 +826,7 @@ function actualizarPanelCuenta() {
   const triggerAvatar = document.getElementById('account-trigger-avatar');
   if (photo) photo.src = foto;
   if (triggerAvatar) {
-    if (foto !== FOTO_PERFIL_DEFAULT) triggerAvatar.innerHTML = `<img src="${foto}" alt="">`;
+    if (foto !== FOTO_PERFIL_DEFAULT) triggerAvatar.innerHTML = `<img src="${escaparHTML(foto)}" alt="">`;
     else triggerAvatar.textContent = nombre.trim().charAt(0).toUpperCase() || 'C';
   }
   const triggerName = document.getElementById('account-trigger-name');
@@ -885,7 +891,10 @@ function aplicarDatosSesion(sesion) {
     telefono: sesion.telefono || '',
     direccion: sesion.direccion || '',
     rfc: sesion.rfc || '',
-    foto: localStorage.getItem('capri-profile-photo') || FOTO_PERFIL_DEFAULT
+    foto: urlFotoPerfil(sesion.foto),
+    fiscal: null,
+    actividad: null,
+    correoPendiente: null
   };
   adminAutenticado = sesion.rol === 'ADMIN';
   if (sesion.csrfToken) csrfToken = sesion.csrfToken;
@@ -906,33 +915,190 @@ function precargarDatosPedido() {
   if (rfc && !rfc.value) rfc.value = usuarioActivo.rfc || '';
 }
 
+function formatearFechaPerfil(fecha) {
+  const valor = String(fecha || '').trim().slice(0, 10);
+  if (!valor) return '';
+  const partes = valor.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!partes) return valor;
+  const fechaObj = new Date(Number(partes[1]), Number(partes[2]) - 1, Number(partes[3]));
+  if (Number.isNaN(fechaObj.getTime())) return valor;
+  return fechaObj.toLocaleDateString('es-MX', { day: '2-digit', month: 'long', year: 'numeric' });
+}
+
+function formatearFechaHoraPerfil(valor) {
+  const texto = String(valor || '').trim();
+  const partes = texto.match(/^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}))?/);
+  if (!partes) return texto;
+  const fechaObj = new Date(
+    Number(partes[1]), Number(partes[2]) - 1, Number(partes[3]),
+    Number(partes[4] || 0), Number(partes[5] || 0)
+  );
+  if (Number.isNaN(fechaObj.getTime())) return texto;
+  return fechaObj.toLocaleString('es-MX', {
+    day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit'
+  });
+}
+
+function aplicarPerfilAUsuario(perfil) {
+  if (!perfil || typeof perfil !== 'object') return;
+  const anterior = usuarioActivo || {};
+  const fiscal = perfil.fiscal && typeof perfil.fiscal === 'object' ? perfil.fiscal : {};
+  const actividad = perfil.actividad && typeof perfil.actividad === 'object' ? perfil.actividad : {};
+  usuarioActivo = {
+    ...anterior,
+    nombre: perfil.nombre || anterior.nombre || 'Cliente Capri',
+    email: perfil.email || anterior.email || '',
+    telefono: perfil.telefono || '',
+    direccion: perfil.direccion || '',
+    rfc: perfil.rfc || '',
+    rol: perfil.rol || anterior.rol || '',
+    foto: perfil.foto ? urlFotoPerfil(perfil.foto) : (anterior.foto || FOTO_PERFIL_DEFAULT),
+    fiscal: {
+      rfc: fiscal.rfc || perfil.rfc || '',
+      razonSocial: fiscal.razonSocial || '',
+      regimen: fiscal.regimen || '',
+      cp: fiscal.cp || '',
+      calle: fiscal.calle || '',
+      colonia: fiscal.colonia || '',
+      correoFiscal: fiscal.correoFiscal || ''
+    },
+    actividad: {
+      pedidos: Number(actividad.pedidos || 0),
+      pedidosPendientes: Number(actividad.pedidosPendientes || 0),
+      facturas: Number(actividad.facturas || 0),
+      gastoTotal: Number(actividad.gastoTotal || 0),
+      ultimoPedido: actividad.ultimoPedido || '',
+      miembroDesde: actividad.miembroDesde || ''
+    },
+    correoPendiente: perfil.correoPendiente?.correo
+      ? { correo: perfil.correoPendiente.correo, expira: perfil.correoPendiente.expira || '' }
+      : null
+  };
+}
+
+function renderResumenPerfil() {
+  if (!usuarioActivo) return;
+  const avatar = document.getElementById('perfil-avatar');
+  if (avatar) avatar.src = usuarioActivo.foto || FOTO_PERFIL_DEFAULT;
+  const nombre = document.getElementById('perfil-hero-nombre');
+  if (nombre) nombre.textContent = usuarioActivo.nombre || 'Cliente Capri';
+  const email = document.getElementById('perfil-hero-email');
+  if (email) email.textContent = usuarioActivo.email || 'Sin correo registrado';
+  const rol = document.getElementById('perfil-hero-rol');
+  if (rol) rol.textContent = usuarioActivo.rol === 'ADMIN' ? 'Administrador' : 'Cliente';
+
+  const actividad = usuarioActivo.actividad || {};
+  const miembro = document.getElementById('perfil-hero-miembro');
+  if (miembro) {
+    const fechaMiembro = formatearFechaPerfil(actividad.miembroDesde);
+    miembro.textContent = fechaMiembro ? `Miembro desde ${fechaMiembro}` : 'Cuenta Capri';
+  }
+  const pedidos = document.getElementById('perfil-stat-pedidos');
+  if (pedidos) pedidos.textContent = String(Number(actividad.pedidos || 0));
+  const pendientes = document.getElementById('perfil-stat-pendientes');
+  if (pendientes) pendientes.textContent = String(Number(actividad.pedidosPendientes || 0));
+  const facturas = document.getElementById('perfil-stat-facturas');
+  if (facturas) facturas.textContent = String(Number(actividad.facturas || 0));
+  const gasto = document.getElementById('perfil-stat-gasto');
+  if (gasto) gasto.textContent = formatearMonedaFactura(Number(actividad.gastoTotal || 0));
+  const ultimo = document.getElementById('perfil-stat-ultimo');
+  if (ultimo) {
+    const fechaUltimo = formatearFechaPerfil(actividad.ultimoPedido);
+    ultimo.textContent = fechaUltimo ? `Último pedido: ${fechaUltimo}` : 'Aún sin pedidos';
+  }
+}
+
+function renderCorreoPendiente() {
+  const actual = document.getElementById('perfil-correo-actual');
+  if (actual) actual.textContent = usuarioActivo?.email || '—';
+  const pendiente = document.getElementById('perfil-correo-pendiente');
+  if (!pendiente) return;
+  const datos = usuarioActivo?.correoPendiente;
+  if (datos?.correo) {
+    const expira = datos.expira
+      ? ` Vence el ${formatearFechaHoraPerfil(datos.expira).replace(/\.+$/, '')}.`
+      : '';
+    pendiente.innerHTML = `<strong>Cambio pendiente de verificación</strong><span>Enviamos un enlace de confirmación a <strong>${escaparHTML(datos.correo)}</strong>.${escaparHTML(expira)}</span>`;
+    pendiente.classList.remove('hidden');
+  } else {
+    pendiente.innerHTML = '';
+    pendiente.classList.add('hidden');
+  }
+}
+
 function poblarFormularioPerfil() {
   if (!usuarioActivo) return;
-  const nombre = document.getElementById('perfil-nombre');
-  const email = document.getElementById('perfil-email');
-  const telefono = document.getElementById('perfil-telefono');
-  const direccion = document.getElementById('perfil-direccion');
-  const rfc = document.getElementById('perfil-rfc');
-  if (nombre) nombre.value = usuarioActivo.nombre || '';
-  if (email) email.value = usuarioActivo.email || '';
-  if (telefono) telefono.value = usuarioActivo.telefono || '';
-  if (direccion) direccion.value = usuarioActivo.direccion || '';
-  if (rfc) rfc.value = usuarioActivo.rfc || '';
+  const fiscal = usuarioActivo.fiscal || {};
+  const asignar = (id, valor) => {
+    const campo = document.getElementById(id);
+    if (campo) campo.value = valor || '';
+  };
+  asignar('perfil-nombre', usuarioActivo.nombre);
+  asignar('perfil-email', usuarioActivo.email);
+  asignar('perfil-telefono', usuarioActivo.telefono);
+  asignar('perfil-direccion', usuarioActivo.direccion);
+  asignar('perfil-rfc', usuarioActivo.rfc || fiscal.rfc);
+  asignar('perfil-fiscal-razon', fiscal.razonSocial);
+  asignar('perfil-fiscal-cp', fiscal.cp);
+  asignar('perfil-fiscal-correo', fiscal.correoFiscal);
+  asignar('perfil-fiscal-calle', fiscal.calle);
+  asignar('perfil-fiscal-colonia', fiscal.colonia);
+  const regimen = document.getElementById('perfil-fiscal-regimen');
+  if (regimen) {
+    const valorRegimen = String(fiscal.regimen || '').trim();
+    if (valorRegimen && !Array.from(regimen.options).some(opcion => opcion.value === valorRegimen)) {
+      const opcion = document.createElement('option');
+      opcion.value = valorRegimen;
+      opcion.textContent = `${valorRegimen} - Otro régimen`;
+      regimen.appendChild(opcion);
+    }
+    regimen.value = valorRegimen;
+  }
+  renderResumenPerfil();
+  renderCorreoPendiente();
 }
 
 function mostrarEstadoPerfil(mensaje, error = false) {
   const estado = document.getElementById('perfil-status');
   if (!estado) return;
   estado.textContent = mensaje;
-  estado.classList.toggle('pill-red', error);
+  estado.classList.toggle('pill-red', Boolean(error));
+  estado.classList.toggle('profile-status-ok', Boolean(mensaje) && !error);
+}
+
+function limpiarPerfilUI() {
+  const asignarTexto = (id, texto) => {
+    const elemento = document.getElementById(id);
+    if (elemento) elemento.textContent = texto;
+  };
+  asignarTexto('perfil-hero-nombre', 'Cliente Capri');
+  asignarTexto('perfil-hero-email', '');
+  asignarTexto('perfil-hero-rol', 'Cliente');
+  asignarTexto('perfil-hero-miembro', 'Cuenta Capri');
+  asignarTexto('perfil-stat-pedidos', '0');
+  asignarTexto('perfil-stat-pendientes', '0');
+  asignarTexto('perfil-stat-facturas', '0');
+  asignarTexto('perfil-stat-gasto', '$0.00');
+  asignarTexto('perfil-stat-ultimo', 'Aún sin pedidos');
+  asignarTexto('perfil-correo-actual', '—');
+  const avatar = document.getElementById('perfil-avatar');
+  if (avatar) avatar.src = FOTO_PERFIL_DEFAULT;
+  const pendiente = document.getElementById('perfil-correo-pendiente');
+  if (pendiente) {
+    pendiente.innerHTML = '';
+    pendiente.classList.add('hidden');
+  }
+  const estado = document.getElementById('perfil-status');
+  if (estado) {
+    estado.textContent = '';
+    estado.classList.remove('pill-red', 'profile-status-ok');
+  }
 }
 
 async function cargarPerfilCliente() {
   const estado = document.getElementById('perfil-status');
-  if (usuarioActivo?.rol !== 'CLIENTE') {
-    if (estado) estado.textContent = usuarioActivo
-      ? 'El perfil está disponible únicamente para cuentas de cliente.'
-      : 'Inicia sesión con una cuenta de cliente para consultar o editar tu perfil.';
+  if (!usuarioActivo) {
+    if (estado) estado.textContent = 'Inicia sesión con una cuenta de cliente para consultar o editar tu perfil.';
     return;
   }
   if (!apiConectada) {
@@ -943,17 +1109,15 @@ async function cargarPerfilCliente() {
   try {
     const respuesta = await solicitarAPI('perfil');
     const perfil = respuesta.perfil || {};
-    usuarioActivo = {
-      ...usuarioActivo,
-      nombre: perfil.nombre || usuarioActivo.nombre,
-      email: perfil.email || usuarioActivo.email,
-      telefono: perfil.telefono || '',
-      direccion: perfil.direccion || '',
-      rfc: perfil.rfc || ''
-    };
+    aplicarPerfilAUsuario(perfil);
     poblarFormularioPerfil();
     actualizarPanelCuenta();
     precargarDatosPedido();
+    if (usuarioActivo.rol !== 'CLIENTE') {
+      if (estado) estado.textContent = 'Las cuentas administrativas solo pueden actualizar su foto de perfil.';
+    } else {
+      mostrarEstadoPerfil('');
+    }
   } catch (error) {
     console.warn('No se pudo cargar el perfil:', error.message);
     if (estado) estado.textContent = `No se pudo cargar el perfil: ${error.message}`;
@@ -971,22 +1135,25 @@ async function guardarPerfilCliente(event) {
   const boton = formulario.querySelector('button[type="submit"]');
   if (boton) boton.disabled = true;
   try {
+    const rfc = document.getElementById('perfil-rfc').value.trim().toUpperCase();
     const respuesta = await solicitarAPI('perfil', {
       nombre: document.getElementById('perfil-nombre').value.trim(),
       telefono: document.getElementById('perfil-telefono').value.trim(),
       direccion: document.getElementById('perfil-direccion').value.trim(),
-      rfc: document.getElementById('perfil-rfc').value.trim()
+      rfc,
+      fiscal: {
+        rfc,
+        razonSocial: document.getElementById('perfil-fiscal-razon').value.trim(),
+        regimen: document.getElementById('perfil-fiscal-regimen').value.trim(),
+        cp: document.getElementById('perfil-fiscal-cp').value.trim(),
+        calle: document.getElementById('perfil-fiscal-calle').value.trim(),
+        colonia: document.getElementById('perfil-fiscal-colonia').value.trim(),
+        correoFiscal: document.getElementById('perfil-fiscal-correo').value.trim().toLowerCase()
+      }
     }, 'PATCH');
     const perfil = respuesta.perfil;
     if (!perfil) throw new Error('La API no confirmó la actualización del perfil.');
-    usuarioActivo = {
-      ...usuarioActivo,
-      nombre: perfil.nombre,
-      email: perfil.email || usuarioActivo.email,
-      telefono: perfil.telefono || '',
-      direccion: perfil.direccion || '',
-      rfc: perfil.rfc || ''
-    };
+    aplicarPerfilAUsuario(perfil);
     poblarFormularioPerfil();
     actualizarPanelCuenta();
     precargarDatosPedido();
@@ -995,6 +1162,110 @@ async function guardarPerfilCliente(event) {
     mostrarEstadoPerfil(error.message, true);
   } finally {
     if (boton) boton.disabled = false;
+  }
+}
+
+function mostrarAvisoGlobal(mensaje, tipo = 'info') {
+  let aviso = document.getElementById('aviso-global');
+  if (!aviso) {
+    aviso = document.createElement('div');
+    aviso.id = 'aviso-global';
+    aviso.className = 'global-notice';
+    aviso.innerHTML = '<span></span><button type="button" aria-label="Cerrar aviso">&times;</button>';
+    aviso.querySelector('button').addEventListener('click', () => aviso.remove());
+    document.body.appendChild(aviso);
+  }
+  aviso.classList.toggle('global-notice-ok', tipo === 'ok');
+  aviso.classList.toggle('global-notice-error', tipo === 'error');
+  aviso.setAttribute('role', tipo === 'error' ? 'alert' : 'status');
+  aviso.querySelector('span').textContent = mensaje;
+  return aviso;
+}
+
+async function solicitarCambioCorreo(event) {
+  event.preventDefault();
+  if (!apiConectada || usuarioActivo?.rol !== 'CLIENTE') {
+    mostrarEstadoPerfil('Inicia sesión con una cuenta de cliente para cambiar tu correo.', true);
+    return;
+  }
+  const input = document.getElementById('perfil-nuevo-correo');
+  const correo = String(input?.value || '').trim().toLowerCase();
+  if (!correo || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(correo)) {
+    mostrarEstadoPerfil('Escribe un correo electrónico válido.', true);
+    return;
+  }
+  const formulario = event.currentTarget;
+  const boton = document.getElementById('perfil-correo-submit') || formulario.querySelector('button[type="submit"]');
+  if (boton) boton.disabled = true;
+  try {
+    const respuesta = await solicitarAPI('perfil/correo', { correo }, 'POST');
+    if (respuesta.perfil) aplicarPerfilAUsuario(respuesta.perfil);
+    renderResumenPerfil();
+    renderCorreoPendiente();
+    actualizarPanelCuenta();
+    if (input) input.value = '';
+    mostrarEstadoPerfil(respuesta.mensaje || `Te enviamos un enlace de verificación a ${correo}.`);
+    toast('Revisa tu correo para confirmar el cambio.');
+  } catch (error) {
+    mostrarEstadoPerfil(error.message, true);
+  } finally {
+    if (boton) boton.disabled = false;
+  }
+}
+
+async function procesarConfirmacionCorreo(token) {
+  const tokenLimpio = /^[a-f0-9]{64}$/i.test(String(token || '').trim())
+    ? String(token).trim().toLowerCase()
+    : '';
+  const quitarParametros = () => {
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('cambiar-correo');
+      url.searchParams.delete('token');
+      history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+    } catch (_) { /* No se pudo actualizar la URL. */ }
+  };
+  if (!apiConectada) {
+    mostrarAvisoGlobal('Sin conexión con MariaDB no es posible confirmar el cambio de correo.', 'error');
+    quitarParametros();
+    return;
+  }
+  if (!tokenLimpio) {
+    mostrarAvisoGlobal('El enlace de verificación no es válido o ya expiró. Solicita uno nuevo.', 'error');
+    quitarParametros();
+    return;
+  }
+  mostrarAvisoGlobal('Confirmando tu nuevo correo electrónico...', 'info');
+  try {
+    const respuesta = await solicitarAPI('perfil/correo/confirmar', { token: tokenLimpio }, 'POST');
+    if (respuesta.csrfToken) csrfToken = respuesta.csrfToken;
+    const mensaje = respuesta.mensaje || `Tu correo de acceso se actualizó correctamente a ${respuesta.email || ''}.`;
+    if (respuesta.perfil) {
+      aplicarPerfilAUsuario(respuesta.perfil);
+      poblarFormularioPerfil();
+      actualizarPanelCuenta();
+      precargarDatosPedido();
+    } else if (usuarioActivo?.rol === 'CLIENTE' && respuesta.email && usuarioActivo.email === respuesta.email) {
+      usuarioActivo.email = respuesta.email;
+      poblarFormularioPerfil();
+      actualizarPanelCuenta();
+    }
+    quitarParametros();
+    mostrarAvisoGlobal(mensaje, 'ok');
+    if (!usuarioActivo && document.getElementById('pantalla-login')) {
+      mostrarLogin();
+      const usuarioInput = document.getElementById('adm-usuario');
+      if (usuarioInput && respuesta.email) usuarioInput.value = respuesta.email;
+      const passwordInput = document.getElementById('adm-password');
+      if (passwordInput) passwordInput.focus();
+      const hint = document.getElementById('login-hint');
+      if (hint) hint.textContent = mensaje;
+    } else {
+      toast(mensaje);
+    }
+  } catch (error) {
+    quitarParametros();
+    mostrarAvisoGlobal(error.message || 'No se pudo confirmar el cambio de correo.', 'error');
   }
 }
 
@@ -1171,22 +1442,72 @@ document.addEventListener('click', event => {
 window.addEventListener('resize', posicionarMenuDashboard);
 window.addEventListener('scroll', posicionarMenuDashboard, true);
 
-function actualizarFotoPerfil(event) {
-  const file = event.target.files?.[0];
+async function subirFotoPerfil(archivo) {
+  const ejecutar = async () => {
+    if (!csrfToken) await obtenerCsrfToken();
+    const datos = new FormData();
+    datos.append('foto', archivo);
+    const response = await fetch(`${API_URL}?ruta=perfil/foto`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'X-CSRF-Token': csrfToken || '' },
+      body: datos
+    });
+    const texto = await response.text();
+    let resultado;
+    try {
+      resultado = texto ? JSON.parse(texto) : {};
+    } catch (_) {
+      throw new Error('La API devolvió una respuesta no válida.');
+    }
+    if (!resultado || typeof resultado !== 'object' || Array.isArray(resultado)) {
+      throw new Error('La API devolvió una respuesta no válida.');
+    }
+    return { response, resultado };
+  };
+  let salida = await ejecutar();
+  if (salida.response.status === 419) {
+    await obtenerCsrfToken(true);
+    salida = await ejecutar();
+  }
+  if (!salida.response.ok) {
+    const error = new Error(salida.resultado.error || 'No se pudo actualizar la foto de perfil.');
+    error.status = salida.response.status;
+    throw error;
+  }
+  return salida.resultado;
+}
+
+async function actualizarFotoPerfil(event) {
+  const input = event.target;
+  const file = input.files?.[0];
   if (!file) return;
   if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 3 * 1024 * 1024) {
     toast('Elige una foto JPG, PNG o WebP de máximo 3 MB.');
-    event.target.value = '';
+    input.value = '';
     return;
   }
-  const reader = new FileReader();
-  reader.onload = () => {
-    usuarioActivo.foto = reader.result;
-    localStorage.setItem('capri-profile-photo', reader.result);
+  if (!apiConectada || !usuarioActivo) {
+    toast('Inicia sesión para actualizar tu foto de perfil.');
+    input.value = '';
+    return;
+  }
+  input.disabled = true;
+  try {
+    toast('Subiendo foto de perfil...');
+    const respuesta = await subirFotoPerfil(file);
+    const rutaFoto = respuesta.foto || respuesta.perfil?.foto || '';
+    if (respuesta.perfil) aplicarPerfilAUsuario(respuesta.perfil);
+    else if (rutaFoto) usuarioActivo.foto = urlFotoPerfil(rutaFoto);
+    renderResumenPerfil();
     actualizarPanelCuenta();
     toast('Foto de perfil actualizada.');
-  };
-  reader.readAsDataURL(file);
+  } catch (error) {
+    toast(error.message || 'No se pudo actualizar la foto de perfil.');
+  } finally {
+    input.disabled = false;
+    input.value = '';
+  }
 }
 
 function aplicarTema(tema) {
@@ -1721,13 +2042,15 @@ async function cerrarSesionAdmin() {
   });
   DB.proveedores = [];
   ['perfil-nombre', 'perfil-email', 'perfil-telefono', 'perfil-direccion', 'perfil-rfc',
-    'perfil-password-actual', 'perfil-password-nueva', 'perfil-password-confirmar',
+    'perfil-fiscal-razon', 'perfil-fiscal-cp', 'perfil-fiscal-correo', 'perfil-fiscal-calle', 'perfil-fiscal-colonia',
+    'perfil-nuevo-correo', 'perfil-password-actual', 'perfil-password-nueva', 'perfil-password-confirmar',
     'cli-nombre', 'cli-correo', 'cli-telefono', 'cli-direccion', 'cli-rfc'].forEach(id => {
     const campo = document.getElementById(id);
     if (campo) campo.value = '';
   });
-  const estadoPerfil = document.getElementById('perfil-status');
-  if (estadoPerfil) estadoPerfil.textContent = '';
+  const regimenPerfil = document.getElementById('perfil-fiscal-regimen');
+  if (regimenPerfil) regimenPerfil.value = '';
+  limpiarPerfilUI();
   localStorage.removeItem('capri-session');
   const esDashboard = document.body.classList.contains('dashboard-page');
   if (apiConectada && !esDashboard) {
@@ -3515,6 +3838,8 @@ function refrescarTodo() {
 async function iniciarAplicacion() {
   aplicarTema(localStorage.getItem('capri-theme') || 'dark');
   actualizarPanelCuenta();
+  const avatarPerfil = document.getElementById('perfil-avatar');
+  if (avatarPerfil) avatarPerfil.src = usuarioActivo?.foto || FOTO_PERFIL_DEFAULT;
   configurarHero();
   document.getElementById('adm-prod-images')?.addEventListener('change', event => {
     const files = Array.from(event.target.files || []);
@@ -3573,6 +3898,8 @@ async function iniciarAplicacion() {
     const tokenVerificacion = parametrosURL.get('verificar') || '';
     history.replaceState({}, '', window.location.pathname);
     await procesarVerificacionEmail(tokenVerificacion);
+  } else if (parametrosURL.get('cambiar-correo') === '1') {
+    await procesarConfirmacionCorreo(parametrosURL.get('token') || '');
   } else if (parametrosURL.get('recuperar') === '1' && document.getElementById('pantalla-login')) {
     mostrarLogin();
     mostrarRestablecerPassword(parametrosURL.get('token') || '');

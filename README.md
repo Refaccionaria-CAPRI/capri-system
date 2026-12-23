@@ -13,7 +13,7 @@ El proyecto usa HTML/CSS/JavaScript, una API PHP y MariaDB. La contraseña de la
 
 ## Preparar MariaDB
 
-1. Abre una consola de MariaDB con una cuenta administradora y ejecuta una vez `db/schema.mariadb.sql`. El script crea la base `capri`, las tablas, relaciones, vistas y datos iniciales para el catálogo. En bases existentes, ejecuta las migraciones necesarias: `002_utf8_datos.sql` para corregir datos semilla con acentos dañados, `003_factura_historial.sql` para permitir refacturar pedidos después de cancelar su factura, `004_seguridad_login.sql` para habilitar el límite de intentos fallidos, `005_contenido_index.sql` para habilitar los banners, mensajes y noticias editables, `006_control_stock_pedidos.sql` para descontar el inventario solo al confirmar o facturar un pedido, `007_pagos_stripe.sql` para crear la tabla de pagos en línea con Stripe Checkout, `008_metodos_pago_tarjeta_oxxo.sql`, `009_metodos_pago_independientes.sql`, `010_recuperacion_password.sql` para recuperación de contraseña y `011_verificacion_email.sql` para activar el alta con CAPTCHA y verificación de correo. Las migraciones conservan los métodos anteriores como inactivos para no romper pedidos históricos.
+1. Abre una consola de MariaDB con una cuenta administradora y ejecuta una vez `db/schema.mariadb.sql`. El script crea la base `capri`, las tablas, relaciones, vistas y datos iniciales para el catálogo. En bases existentes, ejecuta las migraciones necesarias: `002_utf8_datos.sql` para corregir datos semilla con acentos dañados, `003_factura_historial.sql` para permitir refacturar pedidos después de cancelar su factura, `004_seguridad_login.sql` para habilitar el límite de intentos fallidos, `005_contenido_index.sql` para habilitar los banners, mensajes y noticias editables, `006_control_stock_pedidos.sql` para descontar el inventario solo al confirmar o facturar un pedido, `007_pagos_stripe.sql` para crear la tabla de pagos en línea con Stripe Checkout, `008_metodos_pago_tarjeta_oxxo.sql`, `009_metodos_pago_independientes.sql`, `010_recuperacion_password.sql` para recuperación de contraseña, `011_verificacion_email.sql` para activar el alta con CAPTCHA y verificación de correo, y `012_perfil_integral.sql` para guardar la foto de perfil y habilitar el cambio de correo. Las migraciones conservan los métodos anteriores como inactivos para no romper pedidos históricos.
 2. Crea un usuario de aplicación con acceso a esa base. Por ejemplo, cambia la contraseña por una propia:
 
    ```sql
@@ -22,7 +22,7 @@ El proyecto usa HTML/CSS/JavaScript, una API PHP y MariaDB. La contraseña de la
    FLUSH PRIVILEGES;
    ```
 
-3. Copia `api/config.example.php` como `api/config.local.php` y configura host, puerto, base, usuario, contraseña y la contraseña del administrador Capri. En PowerShell puedes crear la copia con `Copy-Item api/config.example.php api/config.local.php`. El usuario MariaDB necesita permiso para crear la cuenta admin en `USUARIOS`. Para habilitar los pagos en línea (tarjeta y OXXO), agrega también las llaves de Stripe en el bloque `stripe` (ver **Pagos en línea con Stripe Checkout**). Para activar registros, configura Google reCAPTCHA y el bloque `mail` (ver **Registro y verificación de correo**). Las claves secretas van únicamente en `api/config.local.php`, nunca en Git ni en el navegador.
+3. Copia `api/config.example.php` como `api/config.local.php` y configura host, puerto, base, usuario, contraseña y la contraseña del administrador Capri. En PowerShell puedes crear la copia con `Copy-Item api/config.example.php api/config.local.php`. El usuario MariaDB necesita permiso para crear la cuenta admin en `USUARIOS`. Para habilitar los pagos en línea (tarjeta y OXXO), agrega también las llaves de Stripe en el bloque `stripe` (ver **Pagos en línea con Stripe Checkout**). Para activar registros, configura Google reCAPTCHA y correo SMTP; también usa el bloque `mail` para recuperación de contraseña, verificación de cambio de correo y avisos (ver **Registro y verificación de correo** y **Correo transaccional y recuperación de contraseña**). Las claves secretas van únicamente en `api/config.local.php`, nunca en Git ni en el navegador.
 
 ## Ejecutar la página
 
@@ -47,6 +47,13 @@ La primera solicitud a la API crea el usuario administrador configurado, guardan
 El alta de productos guarda también hasta 8 fotografías JPG, PNG o WebP (máximo 5 MB cada una). Las imágenes se almacenan en `uploads/productos/` y sus rutas en `PRODUCTO_IMAGEN`. El usuario de PHP debe tener permiso de escritura en esa carpeta. Si la base ya estaba creada, ejecuta `db/migrations/001_producto_imagen.sql` antes de usar las imágenes. El botón verde de WhatsApp se activa al completar `WHATSAPP_NUMBER` en `js/app.js` con el teléfono internacional, sin `+`.
 
 El catálogo, el alta de clientes, el inicio/cierre de sesión, el registro de pedidos, la facturación y las órdenes de compra están conectados a MariaDB. El carrito se mantiene en el almacenamiento local del navegador hasta que se registra el pedido.
+
+## Perfil integral del cliente
+
+- **Mi perfil** muestra el resumen de actividad (pedidos, pedidos pendientes, facturas activas, gasto en pedidos no cancelados y último pedido), los datos personales y fiscales, el cambio de contraseña y el cambio de correo con verificación.
+- **Foto de perfil**: las cuentas de cliente y administrador pueden subir una imagen JPG, PNG o WebP de máximo 3 MB y 8000 px por lado con `POST perfil/foto` (campo multipart `foto`). El archivo se guarda en `uploads/perfiles/` con un nombre aleatorio y la ruta relativa en `USUARIOS.FOTO_PERFIL`; la carpeta debe ser escribible por PHP y las fotos no se versionan en Git. La foto ya no se guarda en `localStorage`.
+- **Datos fiscales**: se guardan en `DATOS_FISCALES` (reutilizando la misma ficha que usa la facturación cuando coinciden RFC, razón social, régimen y código postal) y se vinculan a `CLIENTES.ID_DATOS_FISCALES`. Dejar vacía la sección fiscal desvincula la ficha del cliente sin borrar el historial de facturas. En bases existentes aplica `db/migrations/012_perfil_integral.sql`.
+- **Cambio de correo verificado**: desde Mi perfil se solicita el nuevo correo y la API envía un enlace de confirmación a esa dirección. El cambio se aplica únicamente al abrir el enlace y confirmarlo; entonces se actualizan de forma atómica `CLIENTES.CORREO_CLIENTE` y `USUARIOS.NOMBRE_USUARIO`, validando que el correo no pertenezca a otra cuenta. El enlace es de un solo uso, vence a los 30 minutos y se invalida si se solicita uno nuevo.
 
 ## Pagos en línea con Stripe Checkout
 
@@ -91,7 +98,7 @@ El registro solicita nombre, apellido, correo, contraseña, confirmación y Goog
 
 1. En la consola de administración de Google reCAPTCHA, registra un sitio de tipo **reCAPTCHA v2 / casilla “No soy un robot”** para los dominios que servirán Capri. En `api/config.local.php`, agrega el bloque `recaptcha` del archivo de ejemplo y configura `habilitado` como `true`, `site_key`, `secret_key` y `dominios`. La clave del sitio es pública; la secreta debe permanecer solo en el servidor. Para pruebas locales agrega `localhost` o `127.0.0.1` y regístralos también en el panel de Google.
 2. En producción necesitas un dominio registrado en reCAPTCHA y HTTPS. El servidor compara el dominio de la respuesta de Google con el dominio de la solicitud y con la lista `dominios`.
-3. En bases existentes aplica `db/migrations/011_verificacion_email.sql`. Las bases nuevas incluyen la columna de verificación en el esquema inicial.
+3. En bases existentes aplica `db/migrations/011_verificacion_email.sql`. Las bases nuevas incluyen en el esquema inicial la columna de verificación y la tabla para sus tokens.
 4. Configura SMTP en el bloque `mail` (siguiente sección), un remitente autorizado y `url_base` con la URL pública. Sin un SMTP real, deja `habilitado` en `false` durante desarrollo: Capri escribe el correo y su enlace activo en `archivo_log` o en el archivo temporal de PHP. Protege ese archivo y nunca lo compartas.
 
 Mientras CAPTCHA no esté configurado, el formulario muestra el estado pendiente y no permite enviar el registro. Si el envío de correo falla después de crear la cuenta, se informa que quedó pendiente y se puede solicitar un nuevo enlace desde el mismo formulario.
@@ -102,6 +109,7 @@ La API envía correos transaccionales con un cliente SMTP propio (sin dependenci
 
 - **Verificación de registro**: la cuenta cliente no inicia sesión hasta que se confirma el correo. La API guarda solo el hash SHA-256 del token en `VERIFICACION_EMAIL`, limita los reenvíos y envía un enlace válido 24 horas y de un solo uso.
 - **Recuperación de contraseña**: el cliente solicita un enlace desde el modal de inicio de sesión («¿Olvidaste tu contraseña?»). La API responde siempre de forma genérica para no revelar si el correo existe, guarda solo el hash SHA-256 del token en `RECUPERACION_PASSWORD`, limita las solicitudes por IP y por cuenta, y envía un enlace válido 30 minutos y de un solo uso. Al restablecer la contraseña se invalidan todos los tokens pendientes de la cuenta.
+- **Cambio de correo**: desde Mi perfil, el cliente solicita cambiar su correo de acceso. La API valida que el nuevo correo sea válido y no esté registrado en otra cuenta, guarda solo el hash SHA-256 del token en `CAMBIO_CORREO`, limita las solicitudes por IP (5 cada 15 minutos) y por cuenta (3 cada 10 minutos), invalida los enlaces anteriores y envía un enlace válido 30 minutos y de un solo uso. El cambio no se aplica hasta confirmar el enlace desde `index.html?cambiar-correo=1&token=...`; la confirmación funciona aun sin sesión iniciada (siempre que se envíe el token CSRF de la sesión pública).
 - **Avisos de pedidos**: al registrar un pedido se envía un correo al cliente con el folio, estado, productos y totales; cuando el administrador confirma, cancela o actualiza el estado de un pedido, se envía un aviso de seguimiento. Un fallo de correo se registra en el log de PHP y nunca bloquea el registro del pedido.
 
 1. En `api/config.local.php`, dentro de `'mail'`, configura:
@@ -114,13 +122,13 @@ La API envía correos transaccionales con un cliente SMTP propio (sin dependenci
    - `archivo_log`: ruta del archivo donde se guardan los correos cuando `habilitado` es `false`. Si queda vacía se usa el directorio temporal del sistema. No coloques este archivo dentro de una carpeta pública del sitio.
    - `timeout`: tiempo máximo de conexión SMTP en segundos (por omisión 10).
 
-2. En bases existentes, aplica `db/migrations/010_recuperacion_password.sql` para recuperación y `db/migrations/011_verificacion_email.sql` para verificación de registro. Si falta una tabla, la API responde `503` con la migración pendiente.
+2. En bases existentes, aplica `db/migrations/010_recuperacion_password.sql` para recuperación, `db/migrations/011_verificacion_email.sql` para verificación de registro y `db/migrations/012_perfil_integral.sql` para el perfil integral y el cambio de correo. Aplica las migraciones antes de iniciar la API actualizada; la del perfil agrega `USUARIOS.FOTO_PERFIL`. Si falta una tabla de verificación, recuperación o cambio de correo, la API responde `503` con la migración pendiente.
 
 3. Para probar en desarrollo sin SMTP, deja `mail.habilitado` en `false` y revisa el archivo `archivo_log`: cada correo incluye destinatario, asunto, versión de texto y el enlace de recuperación. No compartas ese archivo porque contiene enlaces de recuperación activos.
 
 ## Endpoints de la API
 
-Todas las rutas se consultan como `api/index.php?ruta=...` y devuelven JSON. Las peticiones con cuerpo envían JSON, excepto el alta de productos, que usa `FormData` por las imágenes.
+Todas las rutas se consultan como `api/index.php?ruta=...` y devuelven JSON. Las peticiones con cuerpo envían JSON, excepto el alta de productos y la foto de perfil (`perfil/foto`), que usan `FormData`.
 
 | Ruta | Método | Acceso | Uso |
 | --- | --- | --- | --- |
@@ -130,7 +138,10 @@ Todas las rutas se consultan como `api/index.php?ruta=...` y devuelven JSON. Las
 | `clientes` | POST | público con CAPTCHA | Registrar cliente pendiente de verificación y enviar el correo de activación. |
 | `email/verificar` | POST | público con token | Confirmar el correo y activar la cuenta; el token se envía en el cuerpo y se consume una sola vez. |
 | `email/verificacion/reenviar` | POST | público con CAPTCHA | Solicitar otro enlace de verificación. |
-| `perfil` | GET / PATCH | cliente autenticado | Consultar y actualizar los datos de contacto del cliente. |
+| `perfil` | GET / PATCH | autenticado / cliente | Consultar el perfil integral (actividad, datos personales, fiscales y correo pendiente). Las cuentas admin reciben datos básicos; PATCH actualiza datos personales y fiscales del cliente. |
+| `perfil/foto` | POST | autenticado | Subir o reemplazar la foto de perfil (multipart `foto`, JPG/PNG/WebP, máximo 3 MB). |
+| `perfil/correo` | POST | cliente | Solicitar el cambio de correo y enviar el enlace de verificación a la nueva dirección. |
+| `perfil/correo/confirmar` | POST | público con token y CSRF | Confirmar el cambio de correo con el token de un solo uso enviado por correo. |
 | `password` | PATCH | autenticado | Cambiar la contraseña validando la contraseña actual. |
 | `password/recuperar` | POST | público | Solicita un enlace de recuperación por correo; responde de forma genérica exista o no la cuenta. |
 | `password/restablecer` | POST | público con token | Valida un token de recuperación vigente y de un solo uso, y actualiza la contraseña. |
@@ -161,7 +172,7 @@ Notas sobre el alcance actual:
 - Las órdenes de compra admiten varias partidas de producto. El administrador puede consultar el histórico por folio, proveedor, producto, estado y fecha, y descargar cada orden como PDF. Al pasar una orden de `CONFIRMADA` a `RECIBIDA`, se incrementa una sola vez el stock de cada partida. `RECIBIDA` y `CANCELADA` son estados terminales.
 - Los borradores de Mercado Libre, Amazon, Shopify, TikTok y Facebook Marketplace se guardan en Capri. No se publican ni sincronizan automáticamente; para ello se requiere una integración con la API de cada plataforma.
 - Un pedido enviado sin sesión solo se acepta si el correo no pertenece a una cuenta registrada; si pertenece a una cuenta, se debe iniciar sesión. Los datos de clientes existentes no se modifican desde pedidos de invitado. Los pedidos de invitado no descuentan stock hasta que Stripe confirma el pago en línea o un administrador confirma o factura el pedido, evitando que reservas sin pago vacíen el inventario.
-- Las solicitudes que modifican datos requieren el token CSRF de la sesión. Los intentos fallidos de inicio de sesión se limitan a 5 por usuario/IP y 20 por IP durante 5 minutos; en bases existentes aplica la migración `004_seguridad_login.sql`. La recuperación de contraseña requiere `010_recuperacion_password.sql`, limita las solicitudes por IP y por cuenta, y solo almacena el hash de los tokens.
+- Las solicitudes que modifican datos requieren el token CSRF de la sesión. Los intentos fallidos de inicio de sesión se limitan a 5 por usuario/IP y 20 por IP durante 15 minutos; en bases existentes aplica la migración `004_seguridad_login.sql`. La recuperación de contraseña requiere `010_recuperacion_password.sql`, limita las solicitudes por IP y por cuenta, y solo almacena el hash de los tokens. La verificación de registro requiere `011_verificacion_email.sql`; el perfil integral, las fotos y el cambio de correo requieren `012_perfil_integral.sql`.
 - Los correos transaccionales se envían mediante el bloque `mail` de `api/config.local.php`. Sin SMTP configurado (`habilitado = false`) se escriben en `archivo_log` para desarrollo; configura un remitente verificado y `url_base` antes de publicar el sitio.
 - Las cookies de sesión son `HttpOnly`, `SameSite=Lax` y se marcan `Secure` al servir el sitio por HTTPS. Configura HTTPS antes de producción; las cabeceras incluyen CSP, protección contra framing y HSTS únicamente bajo HTTPS.
 - Las imágenes, categorías, métodos de pago activos y proveedores se leen desde MariaDB; si la API no responde, la interfaz conserva los datos de demostración. La migración `009_metodos_pago_independientes.sql` deja activos **Tarjeta de crédito**, **Tarjeta de débito** y **Pago en establecimientos autorizados**; los métodos anteriores quedan inactivos para conservar el historial de pedidos.
