@@ -37,3 +37,6 @@ Estado del proyecto al 2026-12-23
 - Los cambios del registro se publicaron en 795850e; los cambios del perfil
   de Diederik quedaron integrados localmente en luis.
 - .github-upload/ y debug.log siguen sin seguimiento; no incluirlos sin revisar.
+
+
+https://www.mailgun.com/es/
