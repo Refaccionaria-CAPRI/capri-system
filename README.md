@@ -94,14 +94,14 @@ Los únicos métodos de pago activos son **Tarjeta de crédito**, **Tarjeta de d
 
 ## Registro y verificación de correo
 
-El registro solicita nombre, apellido, correo, contraseña, confirmación y Google reCAPTCHA v2 con casilla. La API valida el CAPTCHA con Google; una cuenta nueva queda pendiente y no puede iniciar sesión hasta usar el enlace, válido durante 24 horas y de un solo uso, enviado al correo. Los usuarios existentes quedan verificados por omisión para conservar su acceso. El correo usa una plantilla HTML adaptable con el logotipo y la estética blanca, gris y roja de las facturas.
+El registro solicita nombre, apellido, correo, contraseña y confirmación de contraseña; ambas contraseñas deben coincidir exactamente. El correo se valida en el navegador y en la API; la contraseña requiere al menos 8 caracteres, una mayúscula y un número. En producción, el formulario solicita Google reCAPTCHA v2 con casilla y la API valida el CAPTCHA con Google. Una cuenta nueva queda pendiente y no puede iniciar sesión hasta usar el enlace, válido durante 24 horas y de un solo uso, enviado al correo. Los usuarios existentes quedan verificados por omisión para conservar su acceso. El correo usa una plantilla HTML adaptable con el logotipo y la estética blanca, gris y roja de las facturas.
 
-1. En la consola de administración de Google reCAPTCHA, registra un sitio de tipo **reCAPTCHA v2 / casilla “No soy un robot”** para los dominios que servirán Capri. En `api/config.local.php`, agrega el bloque `recaptcha` del archivo de ejemplo y configura `habilitado` como `true`, `site_key`, `secret_key` y `dominios`. La clave del sitio es pública; la secreta debe permanecer solo en el servidor. Para pruebas locales agrega `localhost` o `127.0.0.1` y regístralos también en el panel de Google.
+1. En la consola de administración de Google reCAPTCHA, registra un sitio de tipo **reCAPTCHA v2 / casilla “No soy un robot”** para los dominios que servirán Capri. En `api/config.local.php`, agrega el bloque `recaptcha` del archivo de ejemplo y configura `habilitado` como `true`, `site_key`, `secret_key` y `dominios`. La clave del sitio es pública; la secreta debe permanecer solo en el servidor.
 2. En producción necesitas un dominio registrado en reCAPTCHA y HTTPS. El servidor compara el dominio de la respuesta de Google con el dominio de la solicitud y con la lista `dominios`.
 3. En bases existentes aplica `db/migrations/011_verificacion_email.sql`. Las bases nuevas incluyen en el esquema inicial la columna de verificación y la tabla para sus tokens.
 4. Configura SMTP en el bloque `mail` (siguiente sección), un remitente autorizado y `url_base` con la URL pública. Sin un SMTP real, deja `habilitado` en `false` durante desarrollo: Capri escribe el correo y su enlace activo en `archivo_log` o en el archivo temporal de PHP. Protege ese archivo y nunca lo compartas.
 
-Mientras CAPTCHA no esté configurado, el formulario muestra el estado pendiente y no permite enviar el registro. Si el envío de correo falla después de crear la cuenta, se informa que quedó pendiente y se puede solicitar un nuevo enlace desde el mismo formulario.
+Para pruebas sin reCAPTCHA, deja `habilitado` en `false` y `permitir_sin_captcha_local` en `true`. El bypass solo se acepta cuando el host de la solicitud y el servidor, además de la dirección IP remota, son localhost/loopback; no se habilita para solicitudes de producción. Desactiva `permitir_sin_captcha_local` en producción. Si el envío de correo falla después de crear la cuenta, se informa que quedó pendiente y se puede solicitar un nuevo enlace desde el mismo formulario.
 
 ## Correo transaccional y recuperación de contraseña
 
@@ -133,11 +133,11 @@ Todas las rutas se consultan como `api/index.php?ruta=...` y devuelven JSON. Las
 | Ruta | Método | Acceso | Uso |
 | --- | --- | --- | --- |
 | `session` | GET | público | Estado de la sesión actual. |
-| `registro/config` | GET | público | Devuelve la clave pública y estado de configuración de reCAPTCHA. |
+| `registro/config` | GET | público | Devuelve la clave pública y el estado de reCAPTCHA; indica si el bypass local de pruebas está activo. |
 | `login` / `logout` | POST | público / autenticado | Iniciar y cerrar sesión. |
-| `clientes` | POST | público con CAPTCHA | Registrar cliente pendiente de verificación y enviar el correo de activación. |
+| `clientes` | POST | público con CAPTCHA (o bypass local de pruebas) | Registrar cliente pendiente de verificación y enviar el correo de activación. |
 | `email/verificar` | POST | público con token | Confirmar el correo y activar la cuenta; el token se envía en el cuerpo y se consume una sola vez. |
-| `email/verificacion/reenviar` | POST | público con CAPTCHA | Solicitar otro enlace de verificación. |
+| `email/verificacion/reenviar` | POST | público con CAPTCHA (o bypass local de pruebas) | Solicitar otro enlace de verificación. |
 | `perfil` | GET / PATCH | autenticado / cliente | Consultar el perfil integral (actividad, datos personales, fiscales y correo pendiente). Las cuentas admin reciben datos básicos; PATCH actualiza datos personales y fiscales del cliente. |
 | `perfil/foto` | POST | autenticado | Subir o reemplazar la foto de perfil (multipart `foto`, JPG/PNG/WebP, máximo 3 MB). |
 | `perfil/correo` | POST | cliente | Solicitar el cambio de correo y enviar el enlace de verificación a la nueva dirección. |
@@ -168,7 +168,7 @@ Notas sobre el alcance actual:
 - Un pedido solo puede tener una factura activa. Al cancelar la factura se conserva en el historial, el pedido vuelve a `CONFIRMADO` y puede emitirse una factura nueva.
 - El administrador puede confirmar, entregar o cancelar pedidos desde **Gestión de Pedidos**. El stock se descuenta una sola vez al confirmar o facturar el pedido (o al acreditarse un pago con Stripe); la cancelación no está disponible después de la entrega ni mientras exista una factura activa, y repone las partidas solo si el stock estaba descontado. Los pagos con Stripe no sustituyen la facturación CFDI.
 - Los pagos en línea solo están disponibles cuando el bloque `stripe` tiene llaves válidas y la tabla `PAGOS` existe (`007_pagos_stripe.sql`). Sin llaves, `POST pedidos` funciona en modo de confirmación manual: crea el pedido `PENDIENTE` sin stock descontado y sin registro en `PAGOS`. Las solicitudes normales siguen requiriendo token CSRF; el webhook de Stripe es la única excepción y se autentica con la firma `Stripe-Signature`.
-- El registro de clientes requiere `011_verificacion_email.sql`, Google reCAPTCHA v2 configurado en el servidor y correo transaccional listo para activar las cuentas. Los usuarios previos se consideran verificados; las cuentas nuevas quedan bloqueadas para login hasta confirmar el correo.
+- El registro de clientes requiere `011_verificacion_email.sql` y correo transaccional listo para activar las cuentas. En producción también requiere Google reCAPTCHA v2 configurado; el bypass sin CAPTCHA está restringido a localhost. Los usuarios previos se consideran verificados; las cuentas nuevas quedan bloqueadas para login hasta confirmar el correo.
 - Las órdenes de compra admiten varias partidas de producto. El administrador puede consultar el histórico por folio, proveedor, producto, estado y fecha, y descargar cada orden como PDF. Al pasar una orden de `CONFIRMADA` a `RECIBIDA`, se incrementa una sola vez el stock de cada partida. `RECIBIDA` y `CANCELADA` son estados terminales.
 - Los borradores de Mercado Libre, Amazon, Shopify, TikTok y Facebook Marketplace se guardan en Capri. No se publican ni sincronizan automáticamente; para ello se requiere una integración con la API de cada plataforma.
 - Un pedido enviado sin sesión solo se acepta si el correo no pertenece a una cuenta registrada; si pertenece a una cuenta, se debe iniciar sesión. Los datos de clientes existentes no se modifican desde pedidos de invitado. Los pedidos de invitado no descuentan stock hasta que Stripe confirma el pago en línea o un administrador confirma o factura el pedido, evitando que reservas sin pago vacíen el inventario.

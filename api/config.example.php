@@ -34,6 +34,8 @@ return [
         'habilitado' => false,
         'site_key' => '',
         'secret_key' => '',
+        // Permite omitir CAPTCHA solo desde localhost/loopback mientras se prueba.
+        'permitir_sin_captcha_local' => true,
         // Agrega el dominio de producción y localhost cuando las claves estén registradas.
         'dominios' => ['localhost', '127.0.0.1'],
     ],
