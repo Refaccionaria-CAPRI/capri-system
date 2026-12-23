@@ -70,7 +70,7 @@ function detectarMimeImagen(string $ruta): ?string
 function usuarioSesion(PDO $pdo): ?array
 {
     if (empty($_SESSION['user_id'])) return null;
-    $stmt = $pdo->prepare('SELECT U.ID_USUARIO, U.NOMBRE_USUARIO, U.ROL, U.ID_CLIENTE, C.NOMBRE_CLIENTE, C.CORREO_CLIENTE, C.RFC_CLIENTE, C.CONTACTO_CLIENTE, C.DIRECCION_CLIENTE FROM USUARIOS U LEFT JOIN CLIENTES C ON C.ID_CLIENTE = U.ID_CLIENTE WHERE U.ID_USUARIO = ? AND U.ESTADO = 1 LIMIT 1');
+    $stmt = $pdo->prepare('SELECT U.ID_USUARIO, U.NOMBRE_USUARIO, U.ROL, U.ID_CLIENTE, U.FOTO_PERFIL, C.NOMBRE_CLIENTE, C.CORREO_CLIENTE, C.RFC_CLIENTE, C.CONTACTO_CLIENTE, C.DIRECCION_CLIENTE FROM USUARIOS U LEFT JOIN CLIENTES C ON C.ID_CLIENTE = U.ID_CLIENTE WHERE U.ID_USUARIO = ? AND U.ESTADO = 1 LIMIT 1');
     $stmt->execute([(int)$_SESSION['user_id']]);
     $user = $stmt->fetch();
     return $user ?: null;
@@ -101,7 +101,142 @@ function datosSesion(array $user): array
         'telefono' => $esCliente ? ($user['CONTACTO_CLIENTE'] ?? '') : '',
         'direccion' => $esCliente ? ($user['DIRECCION_CLIENTE'] ?? '') : '',
         'rfc' => $esCliente ? ($user['RFC_CLIENTE'] ?? '') : '',
+        'foto' => (string)($user['FOTO_PERFIL'] ?? ''),
         'csrfToken' => csrfToken(),
+    ];
+}
+
+function eliminarFotoPerfilAnterior(?string $ruta): void
+{
+    $ruta = trim((string)$ruta);
+    if ($ruta === '' || str_contains($ruta, '..') || !preg_match('#^uploads/perfiles/[A-Za-z0-9][A-Za-z0-9._-]*$#', $ruta)) return;
+    $absoluta = dirname(__DIR__) . '/' . $ruta;
+    if (is_file($absoluta) && !@unlink($absoluta)) {
+        error_log('[Capri API] No se pudo eliminar la foto de perfil reemplazada.');
+    }
+}
+
+function obtenerPerfilCliente(PDO $pdo, array $user): array
+{
+    $foto = (string)($user['FOTO_PERFIL'] ?? '');
+    $esCliente = ($user['ROL'] ?? '') === 'CLIENTE';
+    $fiscalVacio = [
+        'rfc' => '',
+        'razonSocial' => '',
+        'regimen' => '',
+        'cp' => '',
+        'calle' => '',
+        'colonia' => '',
+        'correoFiscal' => '',
+    ];
+    $actividadVacia = [
+        'pedidos' => 0,
+        'pedidosPendientes' => 0,
+        'facturas' => 0,
+        'gastoTotal' => 0.0,
+        'ultimoPedido' => '',
+        'miembroDesde' => '',
+    ];
+    if (!$esCliente) {
+        return [
+            'nombre' => (string)($user['NOMBRE_USUARIO'] ?? ''),
+            'email' => '',
+            'telefono' => '',
+            'direccion' => '',
+            'rfc' => '',
+            'rol' => (string)($user['ROL'] ?? ''),
+            'foto' => $foto,
+            'fiscal' => $fiscalVacio,
+            'actividad' => $actividadVacia,
+            'correoPendiente' => null,
+        ];
+    }
+
+    $clienteId = (int)($user['ID_CLIENTE'] ?? 0);
+    $stmt = $pdo->prepare(
+        'SELECT C.ID_CLIENTE, C.ID_DATOS_FISCALES, C.NOMBRE_CLIENTE, C.CORREO_CLIENTE, C.RFC_CLIENTE,
+                C.CONTACTO_CLIENTE, C.DIRECCION_CLIENTE, C.FECHA_REGISTRO,
+                DF.RFC AS DF_RFC, DF.RAZON_SOCIAL, DF.REGIMEN_FISCAL, DF.CP, DF.CALLE, DF.COLONIA, DF.CORREO_FISCAL
+         FROM CLIENTES C
+         LEFT JOIN DATOS_FISCALES DF ON DF.ID_DATOS_FISCALES = C.ID_DATOS_FISCALES
+         WHERE C.ID_CLIENTE = ? LIMIT 1'
+    );
+    $stmt->execute([$clienteId]);
+    $cliente = $stmt->fetch() ?: [];
+
+    $rfcCliente = strtoupper(trim((string)($cliente['RFC_CLIENTE'] ?? '')));
+    $rfcFiscal = strtoupper(trim((string)($cliente['DF_RFC'] ?? '')));
+    $fiscal = [
+        'rfc' => $rfcFiscal !== '' ? $rfcFiscal : $rfcCliente,
+        'razonSocial' => (string)($cliente['RAZON_SOCIAL'] ?? ''),
+        'regimen' => (string)($cliente['REGIMEN_FISCAL'] ?? ''),
+        'cp' => (string)($cliente['CP'] ?? ''),
+        'calle' => (string)($cliente['CALLE'] ?? ''),
+        'colonia' => (string)($cliente['COLONIA'] ?? ''),
+        'correoFiscal' => (string)($cliente['CORREO_FISCAL'] ?? ''),
+    ];
+    $actividad = $actividadVacia;
+    $actividad['miembroDesde'] = !empty($cliente['FECHA_REGISTRO'])
+        ? date('Y-m-d', strtotime((string)$cliente['FECHA_REGISTRO']))
+        : '';
+    if ($clienteId > 0) {
+        $resumen = $pdo->prepare(
+            "SELECT COUNT(*) AS pedidos,
+                    SUM(CASE WHEN UPPER(p.ESTADO_PEDIDO) = 'PENDIENTE' THEN 1 ELSE 0 END) AS pendientes,
+                    COALESCE(SUM(CASE WHEN UPPER(p.ESTADO_PEDIDO) <> 'CANCELADO' THEN vt.TOTAL ELSE 0 END), 0) AS gasto,
+                    MAX(CASE WHEN UPPER(p.ESTADO_PEDIDO) <> 'CANCELADO' THEN DATE(p.FECHA_PEDIDO) END) AS ultimo
+             FROM PEDIDOS p
+             LEFT JOIN V_PEDIDOS_TOTALES vt ON vt.ID_PEDIDO = p.ID_PEDIDO
+             WHERE p.ID_CLIENTE = ?"
+        );
+        $resumen->execute([$clienteId]);
+        $filaResumen = $resumen->fetch() ?: [];
+        $actividad['pedidos'] = (int)($filaResumen['pedidos'] ?? 0);
+        $actividad['pedidosPendientes'] = (int)($filaResumen['pendientes'] ?? 0);
+        $actividad['gastoTotal'] = round((float)($filaResumen['gasto'] ?? 0), 2);
+        $actividad['ultimoPedido'] = !empty($filaResumen['ultimo'])
+            ? date('Y-m-d', strtotime((string)$filaResumen['ultimo']))
+            : '';
+        $facturas = $pdo->prepare(
+            "SELECT COUNT(*) FROM FACTURA f
+             JOIN PEDIDOS p ON p.ID_PEDIDO = f.ID_PEDIDO
+             WHERE p.ID_CLIENTE = ? AND UPPER(f.ESTADO_FACTURA) <> 'CANCELADA'"
+        );
+        $facturas->execute([$clienteId]);
+        $actividad['facturas'] = (int)$facturas->fetchColumn();
+    }
+
+    $correoPendiente = null;
+    try {
+        $pendiente = $pdo->prepare(
+            'SELECT CORREO_NUEVO, FECHA_EXPIRACION FROM CAMBIO_CORREO
+             WHERE ID_USUARIO = ? AND FECHA_USO IS NULL AND FECHA_EXPIRACION >= NOW()
+             ORDER BY ID_CAMBIO DESC LIMIT 1'
+        );
+        $pendiente->execute([(int)($user['ID_USUARIO'] ?? 0)]);
+        $filaPendiente = $pendiente->fetch();
+        if ($filaPendiente) {
+            $correoPendiente = [
+                'correo' => (string)$filaPendiente['CORREO_NUEVO'],
+                'expira' => date('Y-m-d H:i', strtotime((string)$filaPendiente['FECHA_EXPIRACION'])),
+            ];
+        }
+    } catch (PDOException $e) {
+        // La migración 011_perfil_integral.sql aún no se aplica: el resto del perfil sigue disponible.
+        $correoPendiente = null;
+    }
+
+    return [
+        'nombre' => (string)($cliente['NOMBRE_CLIENTE'] ?? ($user['NOMBRE_USUARIO'] ?? '')),
+        'email' => (string)(($cliente['CORREO_CLIENTE'] ?? '') ?: ($user['NOMBRE_USUARIO'] ?? '')),
+        'telefono' => (string)($cliente['CONTACTO_CLIENTE'] ?? ''),
+        'direccion' => (string)($cliente['DIRECCION_CLIENTE'] ?? ''),
+        'rfc' => $rfcCliente !== '' ? $rfcCliente : $rfcFiscal,
+        'rol' => 'CLIENTE',
+        'foto' => $foto,
+        'fiscal' => $fiscal,
+        'actividad' => $actividad,
+        'correoPendiente' => $correoPendiente,
     ];
 }
 
@@ -1349,10 +1484,10 @@ try {
         }
         $ip = ipCliente();
         try {
-            $cuentaFallos = $pdo->prepare('SELECT COUNT(*) FROM INTENTOS_LOGIN WHERE IP = ? AND USUARIO = ? AND EXITOSO = 0 AND FECHA_INTENTO >= (NOW() - INTERVAL 5 MINUTE)');
+            $cuentaFallos = $pdo->prepare('SELECT COUNT(*) FROM INTENTOS_LOGIN WHERE IP = ? AND USUARIO = ? AND EXITOSO = 0 AND FECHA_INTENTO >= (NOW() - INTERVAL 15 MINUTE)');
             $cuentaFallos->execute([$ip, strtolower($usuarioLogin)]);
             $fallosUsuario = (int)$cuentaFallos->fetchColumn();
-            $cuentaFallosIp = $pdo->prepare('SELECT COUNT(*) FROM INTENTOS_LOGIN WHERE IP = ? AND EXITOSO = 0 AND FECHA_INTENTO >= (NOW() - INTERVAL 5 MINUTE)');
+            $cuentaFallosIp = $pdo->prepare('SELECT COUNT(*) FROM INTENTOS_LOGIN WHERE IP = ? AND EXITOSO = 0 AND FECHA_INTENTO >= (NOW() - INTERVAL 15 MINUTE)');
             $cuentaFallosIp->execute([$ip]);
             $fallosIp = (int)$cuentaFallosIp->fetchColumn();
         } catch (PDOException $e) {
@@ -1360,10 +1495,10 @@ try {
             responder(503, ['error' => 'El control de seguridad del inicio de sesión no está disponible. Aplica la migración 004_seguridad_login.sql.']);
         }
         if ($fallosUsuario >= 5 || $fallosIp >= 20) {
-            header('Retry-After: 300');
-            responder(429, ['error' => 'Demasiados intentos fallidos. Espera 5 minutos antes de volver a intentarlo.']);
+            header('Retry-After: 900');
+            responder(429, ['error' => 'Demasiados intentos fallidos. Espera 15 minutos antes de volver a intentarlo.']);
         }
-        $stmt = $pdo->prepare("SELECT U.ID_USUARIO, U.NOMBRE_USUARIO, U.PASSWORD_HASH, U.EMAIL_VERIFICADO, U.ROL, U.ID_CLIENTE, C.NOMBRE_CLIENTE, C.CORREO_CLIENTE, C.RFC_CLIENTE, C.CONTACTO_CLIENTE, C.DIRECCION_CLIENTE FROM USUARIOS U LEFT JOIN CLIENTES C ON C.ID_CLIENTE = U.ID_CLIENTE WHERE U.NOMBRE_USUARIO = ? AND U.ESTADO = 1 LIMIT 1");
+        $stmt = $pdo->prepare("SELECT U.ID_USUARIO, U.NOMBRE_USUARIO, U.PASSWORD_HASH, U.EMAIL_VERIFICADO, U.ROL, U.ID_CLIENTE, U.FOTO_PERFIL, C.NOMBRE_CLIENTE, C.CORREO_CLIENTE, C.RFC_CLIENTE, C.CONTACTO_CLIENTE, C.DIRECCION_CLIENTE FROM USUARIOS U LEFT JOIN CLIENTES C ON C.ID_CLIENTE = U.ID_CLIENTE WHERE U.NOMBRE_USUARIO = ? AND U.ESTADO = 1 LIMIT 1");
         $stmt->execute([$usuarioLogin]);
         $user = $stmt->fetch();
         $exito = $user && password_verify($passwordLogin, (string)$user['PASSWORD_HASH']);
@@ -1481,20 +1616,7 @@ try {
 
     if ($method === 'GET' && $route === 'perfil') {
         $user = usuarioAutenticadoRequerido($pdo);
-        if (($user['ROL'] ?? '') !== 'CLIENTE') {
-            responder(200, ['perfil' => ['nombre' => $user['NOMBRE_USUARIO'] ?? '', 'email' => '', 'telefono' => '', 'direccion' => '', 'rfc' => '', 'rol' => $user['ROL'] ?? '']]);
-        }
-        $stmt = $pdo->prepare('SELECT NOMBRE_CLIENTE, CORREO_CLIENTE, RFC_CLIENTE, CONTACTO_CLIENTE, DIRECCION_CLIENTE FROM CLIENTES WHERE ID_CLIENTE = ? LIMIT 1');
-        $stmt->execute([(int)$user['ID_CLIENTE']]);
-        $cliente = $stmt->fetch() ?: [];
-        responder(200, ['perfil' => [
-            'nombre' => $cliente['NOMBRE_CLIENTE'] ?? '',
-            'email' => $cliente['CORREO_CLIENTE'] ?? '',
-            'telefono' => $cliente['CONTACTO_CLIENTE'] ?? '',
-            'direccion' => $cliente['DIRECCION_CLIENTE'] ?? '',
-            'rfc' => $cliente['RFC_CLIENTE'] ?? '',
-            'rol' => 'CLIENTE',
-        ]]);
+        responder(200, ['perfil' => obtenerPerfilCliente($pdo, $user)]);
     }
 
     if ($method === 'PATCH' && $route === 'perfil') {
@@ -1506,14 +1628,346 @@ try {
         $name = trim((string)($input['nombre'] ?? ''));
         $phone = trim((string)($input['telefono'] ?? ''));
         $address = trim((string)($input['direccion'] ?? ''));
-        $rfc = strtoupper(trim((string)($input['rfc'] ?? '')));
-        if ($name === '' || strlen($name) > 80) responder(422, ['error' => 'El nombre es obligatorio y debe tener máximo 80 caracteres.']);
-        if (strlen($phone) > 20 || strlen($address) > 500) responder(422, ['error' => 'Revisa los datos de contacto y la dirección.']);
-        if ($rfc !== '' && !preg_match('/^[A-ZÑ&0-9]{12,13}$/', $rfc)) responder(422, ['error' => 'El RFC no es válido.']);
-        $pdo->prepare('UPDATE CLIENTES SET NOMBRE_CLIENTE = ?, CONTACTO_CLIENTE = ?, DIRECCION_CLIENTE = ?, RFC_CLIENTE = ? WHERE ID_CLIENTE = ?')
-            ->execute([$name, $phone ?: null, $address ?: null, $rfc ?: null, (int)$user['ID_CLIENTE']]);
-        $email = (string)(($user['CORREO_CLIENTE'] ?? '') ?: ($user['NOMBRE_USUARIO'] ?? ''));
-        responder(200, ['perfil' => ['nombre' => $name, 'email' => $email, 'telefono' => $phone, 'direccion' => $address, 'rfc' => $rfc, 'rol' => 'CLIENTE']]);
+        $fiscalInput = is_array($input['fiscal'] ?? null) ? $input['fiscal'] : [];
+        $rfc = strtoupper(trim((string)($input['rfc'] ?? $fiscalInput['rfc'] ?? '')));
+        if ($name === '' || longitudTexto($name) > 80) {
+            responder(422, ['error' => 'El nombre es obligatorio y debe tener máximo 80 caracteres.']);
+        }
+        if (longitudTexto($phone) > 20 || longitudTexto($address) > 500) {
+            responder(422, ['error' => 'Revisa los datos de contacto y la dirección.']);
+        }
+        if ($rfc !== '' && !preg_match('/^[A-ZÑ&0-9]{12,13}$/', $rfc)) {
+            responder(422, ['error' => 'El RFC no es válido.']);
+        }
+
+        $clavesFiscales = ['razonSocial', 'regimen', 'cp', 'calle', 'colonia', 'correoFiscal'];
+        $incluyeFiscal = is_array($input['fiscal'] ?? null);
+        foreach ($clavesFiscales as $claveFiscal) {
+            if (array_key_exists($claveFiscal, $input)) {
+                $incluyeFiscal = true;
+                break;
+            }
+        }
+        $fiscal = [
+            'rfc' => $rfc,
+            'razonSocial' => trim((string)($fiscalInput['razonSocial'] ?? $input['razonSocial'] ?? '')),
+            'regimen' => trim((string)($fiscalInput['regimen'] ?? $input['regimen'] ?? '')),
+            'cp' => trim((string)($fiscalInput['cp'] ?? $input['cp'] ?? '')),
+            'calle' => trim((string)($fiscalInput['calle'] ?? $input['calle'] ?? '')),
+            'colonia' => trim((string)($fiscalInput['colonia'] ?? $input['colonia'] ?? '')),
+            'correoFiscal' => strtolower(trim((string)($fiscalInput['correoFiscal'] ?? $input['correoFiscal'] ?? ''))),
+        ];
+        if (preg_match('/^(\d{3})/', $fiscal['regimen'], $coincidenciaRegimen)) {
+            $fiscal['regimen'] = $coincidenciaRegimen[1];
+        }
+        $tieneDetalleFiscal = $fiscal['razonSocial'] !== '' || $fiscal['regimen'] !== '' || $fiscal['cp'] !== ''
+            || $fiscal['calle'] !== '' || $fiscal['colonia'] !== '' || $fiscal['correoFiscal'] !== '';
+        if ($tieneDetalleFiscal) {
+            if ($fiscal['rfc'] === '') {
+                responder(422, ['error' => 'El RFC es obligatorio para guardar los datos fiscales.']);
+            }
+            if ($fiscal['razonSocial'] === '' || longitudTexto($fiscal['razonSocial']) > 150) {
+                responder(422, ['error' => 'La razón social es obligatoria y debe tener máximo 150 caracteres.']);
+            }
+            if (!preg_match('/^\d{3}$/', $fiscal['regimen'])) {
+                responder(422, ['error' => 'Selecciona un régimen fiscal válido de 3 dígitos.']);
+            }
+            if (!preg_match('/^\d{5}$/', $fiscal['cp'])) {
+                responder(422, ['error' => 'El código postal fiscal debe tener 5 dígitos.']);
+            }
+            if (longitudTexto($fiscal['calle']) > 80 || longitudTexto($fiscal['colonia']) > 60) {
+                responder(422, ['error' => 'La calle admite máximo 80 caracteres y la colonia máximo 60.']);
+            }
+            if ($fiscal['correoFiscal'] !== '' && (!filter_var($fiscal['correoFiscal'], FILTER_VALIDATE_EMAIL) || longitudTexto($fiscal['correoFiscal']) > 100)) {
+                responder(422, ['error' => 'El correo fiscal no es válido.']);
+            }
+        }
+
+        $pdo->beginTransaction();
+        try {
+            if ($incluyeFiscal && $tieneDetalleFiscal) {
+                // Reutiliza la misma ficha fiscal que usaría la facturación; si los datos clave cambian,
+                // se crea una nueva ficha para no alterar el historial de facturas ya emitidas.
+                $calle = $fiscal['calle'] ?: null;
+                $colonia = $fiscal['colonia'] ?: null;
+                $correoFiscal = $fiscal['correoFiscal'] ?: null;
+                $buscarFiscal = $pdo->prepare(
+                    'SELECT ID_DATOS_FISCALES
+                     FROM DATOS_FISCALES
+                     WHERE RFC = ? AND RAZON_SOCIAL = ? AND REGIMEN_FISCAL = ? AND CP = ?
+                       AND CALLE <=> ? AND COLONIA <=> ? AND CORREO_FISCAL <=> ?
+                     ORDER BY ID_DATOS_FISCALES LIMIT 1 FOR UPDATE'
+                );
+                $buscarFiscal->execute([
+                    $fiscal['rfc'],
+                    $fiscal['razonSocial'],
+                    $fiscal['regimen'],
+                    $fiscal['cp'],
+                    $calle,
+                    $colonia,
+                    $correoFiscal,
+                ]);
+                $fiscalId = (int)($buscarFiscal->fetchColumn() ?: 0);
+                if ($fiscalId <= 0) {
+                    $pdo->prepare('INSERT INTO DATOS_FISCALES (RFC, RAZON_SOCIAL, REGIMEN_FISCAL, CP, CALLE, COLONIA, CORREO_FISCAL) VALUES (?, ?, ?, ?, ?, ?, ?)')
+                        ->execute([$fiscal['rfc'], $fiscal['razonSocial'], $fiscal['regimen'], $fiscal['cp'], $calle, $colonia, $correoFiscal]);
+                    $fiscalId = (int)$pdo->lastInsertId();
+                }
+                $pdo->prepare('UPDATE CLIENTES SET NOMBRE_CLIENTE = ?, CONTACTO_CLIENTE = ?, DIRECCION_CLIENTE = ?, RFC_CLIENTE = ?, ID_DATOS_FISCALES = ? WHERE ID_CLIENTE = ?')
+                    ->execute([$name, $phone ?: null, $address ?: null, $fiscal['rfc'], $fiscalId, (int)$user['ID_CLIENTE']]);
+            } elseif ($incluyeFiscal) {
+                $pdo->prepare('UPDATE CLIENTES SET NOMBRE_CLIENTE = ?, CONTACTO_CLIENTE = ?, DIRECCION_CLIENTE = ?, RFC_CLIENTE = ?, ID_DATOS_FISCALES = NULL WHERE ID_CLIENTE = ?')
+                    ->execute([$name, $phone ?: null, $address ?: null, $fiscal['rfc'] ?: null, (int)$user['ID_CLIENTE']]);
+            } else {
+                $pdo->prepare('UPDATE CLIENTES SET NOMBRE_CLIENTE = ?, CONTACTO_CLIENTE = ?, DIRECCION_CLIENTE = ?, RFC_CLIENTE = ? WHERE ID_CLIENTE = ?')
+                    ->execute([$name, $phone ?: null, $address ?: null, $rfc ?: null, (int)$user['ID_CLIENTE']]);
+            }
+            $pdo->commit();
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            throw $e;
+        }
+        $actualizado = usuarioSesion($pdo);
+        responder(200, ['perfil' => obtenerPerfilCliente($pdo, $actualizado ?: $user)]);
+    }
+
+    if ($method === 'POST' && $route === 'perfil/foto') {
+        $user = usuarioAutenticadoRequerido($pdo);
+        $archivo = $_FILES['foto'] ?? null;
+        if (!is_array($archivo)) {
+            responder(422, ['error' => 'Selecciona una foto de perfil JPG, PNG o WebP de máximo 3 MB.']);
+        }
+        $codigoError = (int)($archivo['error'] ?? UPLOAD_ERR_NO_FILE);
+        if ($codigoError === UPLOAD_ERR_INI_SIZE || $codigoError === UPLOAD_ERR_FORM_SIZE) {
+            responder(422, ['error' => 'La foto de perfil debe pesar máximo 3 MB.']);
+        }
+        $tmpName = (string)($archivo['tmp_name'] ?? '');
+        $tamano = (int)($archivo['size'] ?? 0);
+        if ($codigoError !== UPLOAD_ERR_OK || $tmpName === '' || !is_uploaded_file($tmpName) || $tamano <= 0 || $tamano > 3 * 1024 * 1024) {
+            responder(422, ['error' => 'La foto de perfil debe ser JPG, PNG o WebP y pesar máximo 3 MB.']);
+        }
+        $info = @getimagesize($tmpName);
+        if (!is_array($info) || (int)$info[0] < 1 || (int)$info[1] < 1 || (int)$info[0] > 8000 || (int)$info[1] > 8000) {
+            responder(422, ['error' => 'La foto de perfil no es una imagen válida de máximo 8000 px por lado.']);
+        }
+        $mime = detectarMimeImagen($tmpName);
+        $extensiones = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp'];
+        if ($mime === null || !isset($extensiones[$mime]) || ($info['mime'] ?? '') !== $mime) {
+            responder(422, ['error' => 'Solo se aceptan fotos de perfil JPG, PNG o WebP válidas.']);
+        }
+        $directorio = dirname(__DIR__) . '/uploads/perfiles';
+        if (!is_dir($directorio) && !mkdir($directorio, 0755, true) && !is_dir($directorio)) {
+            error_log('[Capri API] No se pudo crear la carpeta uploads/perfiles.');
+            responder(500, ['error' => 'No se pudo preparar la carpeta de fotos de perfil.']);
+        }
+        $nombreArchivo = bin2hex(random_bytes(16)) . '.' . $extensiones[$mime];
+        $destino = $directorio . '/' . $nombreArchivo;
+        if (!move_uploaded_file($tmpName, $destino)) {
+            responder(500, ['error' => 'No se pudo guardar la foto de perfil.']);
+        }
+        @chmod($destino, 0644);
+        $rutaRelativa = 'uploads/perfiles/' . $nombreArchivo;
+        $anterior = (string)($user['FOTO_PERFIL'] ?? '');
+        try {
+            $actualizarFoto = $pdo->prepare('UPDATE USUARIOS SET FOTO_PERFIL = ? WHERE ID_USUARIO = ? AND ESTADO = 1');
+            $actualizarFoto->execute([$rutaRelativa, (int)$user['ID_USUARIO']]);
+            if ($actualizarFoto->rowCount() !== 1) {
+                if (is_file($destino) && !@unlink($destino)) {
+                    error_log('[Capri API] No se pudo eliminar una foto de perfil que no quedó asociada a una cuenta.');
+                }
+                responder(401, ['error' => 'La sesión ya no está disponible. Inicia sesión e inténtalo de nuevo.']);
+            }
+        } catch (Throwable $e) {
+            if (is_file($destino) && !@unlink($destino)) {
+                error_log('[Capri API] No se pudo eliminar una foto de perfil tras fallar su actualización.');
+            }
+            throw $e;
+        }
+        if ($anterior !== '' && $anterior !== $rutaRelativa) eliminarFotoPerfilAnterior($anterior);
+        $actualizado = usuarioSesion($pdo);
+        responder(200, [
+            'ok' => true,
+            'foto' => $rutaRelativa,
+            'perfil' => $actualizado ? obtenerPerfilCliente($pdo, $actualizado) : null,
+        ]);
+    }
+
+    if ($method === 'POST' && $route === 'perfil/correo') {
+        $user = usuarioAutenticadoRequerido($pdo);
+        if (($user['ROL'] ?? '') !== 'CLIENTE') {
+            responder(403, ['error' => 'El cambio de correo solo está disponible para cuentas de cliente.']);
+        }
+        $input = obtenerJson();
+        $nuevoCorreo = strtolower(trim((string)($input['correo'] ?? $input['email'] ?? '')));
+        if ($nuevoCorreo === '' || !filter_var($nuevoCorreo, FILTER_VALIDATE_EMAIL) || longitudTexto($nuevoCorreo) > 100) {
+            responder(422, ['error' => 'Escribe un correo electrónico válido de máximo 100 caracteres.']);
+        }
+        $correoActual = strtolower(trim((string)(($user['CORREO_CLIENTE'] ?? '') ?: ($user['NOMBRE_USUARIO'] ?? ''))));
+        if ($nuevoCorreo === $correoActual) {
+            responder(422, ['error' => 'Ese ya es tu correo electrónico actual.']);
+        }
+        $userId = (int)$user['ID_USUARIO'];
+        $clienteId = (int)($user['ID_CLIENTE'] ?? 0);
+        $ip = ipCliente();
+        try {
+            $porIp = $pdo->prepare('SELECT COUNT(*) FROM CAMBIO_CORREO WHERE IP_SOLICITUD = ? AND FECHA_CREACION >= (NOW() - INTERVAL 15 MINUTE)');
+            $porIp->execute([$ip]);
+            if ((int)$porIp->fetchColumn() >= 5) {
+                header('Retry-After: 900');
+                responder(429, ['error' => 'Se solicitaron demasiados cambios de correo. Espera unos minutos antes de intentarlo de nuevo.']);
+            }
+            $porUsuario = $pdo->prepare('SELECT COUNT(*) FROM CAMBIO_CORREO WHERE ID_USUARIO = ? AND FECHA_CREACION >= (NOW() - INTERVAL 10 MINUTE)');
+            $porUsuario->execute([$userId]);
+            if ((int)$porUsuario->fetchColumn() >= 3) {
+                header('Retry-After: 600');
+                responder(429, ['error' => 'Solicitaste demasiados enlaces de verificación. Espera unos minutos antes de intentarlo de nuevo.']);
+            }
+            $duplicadoCliente = $pdo->prepare("SELECT ID_CLIENTE FROM CLIENTES WHERE LOWER(COALESCE(CORREO_CLIENTE, '')) = ? AND ID_CLIENTE <> ? LIMIT 1");
+            $duplicadoCliente->execute([$nuevoCorreo, $clienteId]);
+            $duplicadoUsuario = $pdo->prepare('SELECT ID_USUARIO FROM USUARIOS WHERE LOWER(NOMBRE_USUARIO) = ? AND ID_USUARIO <> ? LIMIT 1');
+            $duplicadoUsuario->execute([$nuevoCorreo, $userId]);
+            if ($duplicadoCliente->fetchColumn() || $duplicadoUsuario->fetchColumn()) {
+                responder(409, ['error' => 'Ese correo ya está registrado en otra cuenta.']);
+            }
+        } catch (PDOException $e) {
+            error_log('[Capri API] Cambio de correo no disponible: ' . $e->getMessage());
+            responder(503, ['error' => 'El cambio de correo no está disponible. Aplica la migración 011_perfil_integral.sql.']);
+        }
+
+        $token = bin2hex(random_bytes(32));
+        $tokenHash = hash('sha256', $token);
+        $cambioId = 0;
+        $pdo->beginTransaction();
+        try {
+            $pdo->prepare('UPDATE CAMBIO_CORREO SET FECHA_USO = NOW() WHERE ID_USUARIO = ? AND FECHA_USO IS NULL')->execute([$userId]);
+            $pdo->prepare('INSERT INTO CAMBIO_CORREO (ID_USUARIO, CORREO_NUEVO, TOKEN_HASH, IP_SOLICITUD, FECHA_EXPIRACION) VALUES (?, ?, ?, ?, (NOW() + INTERVAL 30 MINUTE))')
+                ->execute([$userId, $nuevoCorreo, $tokenHash, $ip]);
+            $cambioId = (int)$pdo->lastInsertId();
+            $pdo->commit();
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            if ($e instanceof PDOException) {
+                error_log('[Capri API] No se pudo crear el token de cambio de correo: ' . $e->getMessage());
+                responder(503, ['error' => 'El cambio de correo no está disponible. Aplica la migración 011_perfil_integral.sql.']);
+            }
+            throw $e;
+        }
+
+        $enlace = urlBaseSitio($config) . '/index.html?cambiar-correo=1&token=' . rawurlencode($token);
+        $nombre = trim((string)(($user['NOMBRE_CLIENTE'] ?? '') ?: ($user['NOMBRE_USUARIO'] ?? ''))) ?: 'cliente';
+        $cuerpo = '<p style="margin:0 0 14px;font-size:15px;line-height:1.6;color:#3f3f46;">Hola ' . escaparCorreo($nombre) . ',</p>'
+            . '<p style="margin:0 0 14px;font-size:15px;line-height:1.6;color:#3f3f46;">Solicitaste cambiar el correo de acceso de tu cuenta Capri de <strong>' . escaparCorreo($correoActual) . '</strong> a <strong>' . escaparCorreo($nuevoCorreo) . '</strong>.</p>'
+            . '<p style="margin:0 0 14px;font-size:15px;line-height:1.6;color:#3f3f46;">Confirma el cambio con el siguiente enlace. Es válido durante 30 minutos y solo puede usarse una vez.</p>'
+            . '<p style="margin:0 0 14px;font-size:15px;line-height:1.6;color:#3f3f46;">Si no solicitaste este cambio, ignora este correo y tu cuenta conservará su correo actual.</p>';
+        $html = plantillaCorreo('Confirma tu nuevo correo', $cuerpo, 'Confirmar nuevo correo', $enlace, 'Por seguridad, no compartas este enlace con nadie.');
+        $texto = "Hola {$nombre},\n\nSolicitaste cambiar el correo de acceso de tu cuenta Capri de {$correoActual} a {$nuevoCorreo}.\n\nAbre este enlace para confirmar el cambio (válido 30 minutos y un solo uso):\n{$enlace}\n\nSi no solicitaste este cambio, ignora este correo y tu cuenta conservará su correo actual.";
+        if (!enviarCorreo($config, $nuevoCorreo, 'Confirma tu nuevo correo · Capri', $html, $texto)) {
+            try {
+                $pdo->prepare('UPDATE CAMBIO_CORREO SET FECHA_USO = NOW() WHERE ID_CAMBIO = ?')->execute([$cambioId]);
+            } catch (PDOException $e) {
+                error_log('[Capri API] No se pudo invalidar el token tras fallar el envío: ' . $e->getMessage());
+            }
+            responder(503, ['error' => 'No se pudo enviar el correo de verificación. Inténtalo de nuevo más tarde.']);
+        }
+        if (random_int(1, 20) === 1) {
+            try {
+                $pdo->exec('DELETE FROM CAMBIO_CORREO WHERE FECHA_EXPIRACION < (NOW() - INTERVAL 1 DAY) OR FECHA_USO < (NOW() - INTERVAL 7 DAY)');
+            } catch (PDOException $e) {
+                error_log('[Capri API] No se pudieron limpiar tokens de cambio de correo antiguos: ' . $e->getMessage());
+            }
+        }
+        $actualizado = usuarioSesion($pdo);
+        responder(200, [
+            'ok' => true,
+            'mensaje' => 'Te enviamos un enlace de verificación a ' . $nuevoCorreo . '. Revisa tu bandeja de entrada para confirmar el cambio.',
+            'perfil' => $actualizado ? obtenerPerfilCliente($pdo, $actualizado) : null,
+        ]);
+    }
+
+    if ($method === 'POST' && $route === 'perfil/correo/confirmar') {
+        $input = obtenerJson();
+        $token = strtolower(trim((string)($input['token'] ?? '')));
+        if (!preg_match('/^[a-f0-9]{64}$/', $token)) {
+            responder(422, ['error' => 'El enlace de verificación no es válido o ya expiró. Solicita uno nuevo.']);
+        }
+        $tokenHash = hash('sha256', $token);
+        $userId = 0;
+        $correoNuevo = '';
+        try {
+            $pdo->beginTransaction();
+            $stmt = $pdo->prepare(
+                "SELECT C.ID_CAMBIO, C.ID_USUARIO, C.CORREO_NUEVO, U.ID_CLIENTE, U.ROL, U.ESTADO
+                 FROM CAMBIO_CORREO C
+                 INNER JOIN USUARIOS U ON U.ID_USUARIO = C.ID_USUARIO
+                 WHERE C.TOKEN_HASH = ? AND C.FECHA_USO IS NULL AND C.FECHA_EXPIRACION >= NOW()
+                 LIMIT 1 FOR UPDATE"
+            );
+            $stmt->execute([$tokenHash]);
+            $registro = $stmt->fetch();
+            if (!$registro || (int)$registro['ESTADO'] !== 1 || ($registro['ROL'] ?? '') !== 'CLIENTE') {
+                $pdo->rollBack();
+                responder(422, ['error' => 'El enlace de verificación no es válido o ya expiró. Solicita uno nuevo.']);
+            }
+            $userId = (int)$registro['ID_USUARIO'];
+            $clienteId = (int)($registro['ID_CLIENTE'] ?? 0);
+            $correoNuevo = strtolower(trim((string)$registro['CORREO_NUEVO']));
+            if ($clienteId <= 0 || $correoNuevo === '' || !filter_var($correoNuevo, FILTER_VALIDATE_EMAIL) || longitudTexto($correoNuevo) > 100) {
+                $pdo->rollBack();
+                responder(422, ['error' => 'El enlace de verificación no es válido o ya expiró. Solicita uno nuevo.']);
+            }
+            $bloquearCliente = $pdo->prepare('SELECT ID_CLIENTE FROM CLIENTES WHERE ID_CLIENTE = ? LIMIT 1 FOR UPDATE');
+            $bloquearCliente->execute([$clienteId]);
+            if (!$bloquearCliente->fetch()) {
+                $pdo->rollBack();
+                responder(422, ['error' => 'La cuenta asociada ya no está disponible.']);
+            }
+            $duplicadoCliente = $pdo->prepare("SELECT ID_CLIENTE FROM CLIENTES WHERE LOWER(COALESCE(CORREO_CLIENTE, '')) = ? AND ID_CLIENTE <> ? LIMIT 1 FOR UPDATE");
+            $duplicadoCliente->execute([$correoNuevo, $clienteId]);
+            if ($duplicadoCliente->fetch()) {
+                $pdo->rollBack();
+                responder(409, ['error' => 'Ese correo ya está registrado en otra cuenta. Solicita otro correo.']);
+            }
+            $duplicadoUsuario = $pdo->prepare('SELECT ID_USUARIO FROM USUARIOS WHERE LOWER(NOMBRE_USUARIO) = ? AND ID_USUARIO <> ? LIMIT 1 FOR UPDATE');
+            $duplicadoUsuario->execute([$correoNuevo, $userId]);
+            if ($duplicadoUsuario->fetch()) {
+                $pdo->rollBack();
+                responder(409, ['error' => 'Ese correo ya está registrado en otra cuenta. Solicita otro correo.']);
+            }
+            $pdo->prepare('UPDATE CLIENTES SET CORREO_CLIENTE = ? WHERE ID_CLIENTE = ?')->execute([$correoNuevo, $clienteId]);
+            $pdo->prepare("UPDATE USUARIOS SET NOMBRE_USUARIO = ? WHERE ID_USUARIO = ? AND ESTADO = 1 AND ROL = 'CLIENTE'")->execute([$correoNuevo, $userId]);
+            $pdo->prepare('UPDATE CAMBIO_CORREO SET FECHA_USO = NOW() WHERE ID_USUARIO = ? AND FECHA_USO IS NULL')->execute([$userId]);
+            $pdo->commit();
+        } catch (PDOException $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            if (str_contains($e->getMessage(), '1062')) {
+                responder(409, ['error' => 'Ese correo ya está registrado en otra cuenta. Solicita otro correo.']);
+            }
+            error_log('[Capri API] Confirmación de cambio de correo no disponible: ' . $e->getMessage());
+            responder(503, ['error' => 'El cambio de correo no está disponible. Aplica la migración 011_perfil_integral.sql.']);
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            throw $e;
+        }
+
+        $mismoUsuario = !empty($_SESSION['user_id']) && (int)$_SESSION['user_id'] === $userId;
+        $perfil = null;
+        if ($mismoUsuario) {
+            $_SESSION['username'] = $correoNuevo;
+            session_regenerate_id(true);
+            rotarCsrfToken();
+            $actualizado = usuarioSesion($pdo);
+            if ($actualizado) $perfil = obtenerPerfilCliente($pdo, $actualizado);
+        }
+        $respuesta = [
+            'ok' => true,
+            'email' => $correoNuevo,
+            'mensaje' => 'Tu correo de acceso se actualizó correctamente. Ya puedes iniciar sesión con ' . $correoNuevo . '.',
+        ];
+        if ($perfil !== null) {
+            $respuesta['perfil'] = $perfil;
+            $respuesta['csrfToken'] = csrfToken();
+        }
+        responder(200, $respuesta);
     }
 
     if ($method === 'PATCH' && $route === 'password') {

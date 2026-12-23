@@ -32,6 +32,8 @@
   <div class="account-profile"><img id="account-photo" class="account-avatar" alt="Foto de perfil"><div><strong id="account-name">Cuenta Capri</strong><span id="account-role">Cliente</span></div><button type="button" class="account-close" aria-label="Cerrar menú de cuenta" onclick="toggleAccountPanel(false)">&times;</button></div>
   <div class="account-links">
     <button type="button" onclick="navegarInicio()"><span>⌂</span> Inicio</button>
+    <button type="button" class="customer-account-link hidden" onclick="toggleAccountPanel(false); seleccionarHerramienta('cli-perfil')"><span>◉</span> Mi perfil</button>
+    <button type="button" class="client-orders-link hidden" onclick="toggleAccountPanel(false); seleccionarHerramienta('cli-pedidos')"><span>▤</span> Mis pedidos</button>
     <button type="button" class="admin-account-link hidden" onclick="irDashboard()"><span>▣</span> Dashboard</button>
     <button type="button" class="admin-account-link hidden" onclick="seleccionarHerramienta('adm-catalogo')"><span>📦</span> Catálogo e inventario</button>
     <button type="button" class="admin-account-link hidden" onclick="seleccionarHerramienta('adm-alta')"><span>➕</span> Dar de alta</button>
@@ -244,56 +246,186 @@
     <section id="win-cli-perfil" class="win-cliente hidden">
       <div class="section-header">
         <h2>Mi perfil</h2>
-        <span class="process-pill">Datos de contacto de tu cuenta</span>
+        <span class="process-pill">Cuenta, datos fiscales y actividad</span>
       </div>
-      <div class="window-panel" style="max-width:760px;">
-        <form onsubmit="guardarPerfilCliente(event)">
-          <div class="grid-2">
-            <div class="form-group">
-              <label for="perfil-nombre">Nombre completo</label>
-              <input id="perfil-nombre" type="text" maxlength="80" autocomplete="name" required>
+      <div class="profile-shell">
+        <article class="window-panel profile-hero" aria-label="Resumen de cuenta">
+          <div class="profile-identity">
+            <div class="profile-avatar-wrap">
+              <img id="perfil-avatar" class="profile-avatar" alt="Foto de perfil">
+              <label class="profile-avatar-edit" title="Cambiar foto de perfil">
+                <span aria-hidden="true">📷</span>
+                <span class="sr-only">Cambiar foto de perfil</span>
+                <input class="sr-only" type="file" accept="image/jpeg,image/png,image/webp" onchange="actualizarFotoPerfil(event)">
+              </label>
             </div>
-            <div class="form-group">
-              <label for="perfil-email">Correo electrónico</label>
-              <input id="perfil-email" type="email" autocomplete="email" readonly>
-            </div>
-          </div>
-          <div class="grid-2">
-            <div class="form-group">
-              <label for="perfil-telefono">Teléfono</label>
-              <input id="perfil-telefono" type="tel" maxlength="20" autocomplete="tel">
-            </div>
-            <div class="form-group">
-              <label for="perfil-rfc">RFC</label>
-              <input id="perfil-rfc" type="text" maxlength="13" autocomplete="off">
+            <div class="profile-identity-copy">
+              <h3 id="perfil-hero-nombre">Cliente Capri</h3>
+              <p id="perfil-hero-email"></p>
+              <div class="profile-meta">
+                <span id="perfil-hero-rol" class="pill pill-ok">Cliente</span>
+                <span id="perfil-hero-miembro" class="profile-meta-text">Cuenta Capri</span>
+              </div>
             </div>
           </div>
-          <div class="form-group">
-            <label for="perfil-direccion">Dirección</label>
-            <textarea id="perfil-direccion" rows="3" maxlength="500" autocomplete="street-address"></textarea>
+          <div class="profile-photo-actions">
+            <label class="btn btn-outline btn-sm profile-photo-button">Cambiar foto
+              <input class="sr-only" type="file" accept="image/jpeg,image/png,image/webp" onchange="actualizarFotoPerfil(event)">
+            </label>
+            <small>JPG, PNG o WebP · máximo 3 MB</small>
           </div>
-          <button class="btn btn-primary" type="submit">Guardar perfil</button>
+        </article>
+
+        <section class="profile-activity" aria-labelledby="perfil-actividad-title">
+          <div class="profile-section-head">
+            <div>
+              <span class="profile-kicker">ACTIVIDAD EN CAPRI</span>
+              <h3 id="perfil-actividad-title">Resumen de tu cuenta</h3>
+            </div>
+            <button class="btn btn-outline btn-sm" type="button" onclick="irCliente('cli-pedidos')">Ver mis pedidos</button>
+          </div>
+          <div class="profile-stats">
+            <article class="profile-stat">
+              <span>Pedidos</span>
+              <strong id="perfil-stat-pedidos">0</strong>
+              <small id="perfil-stat-ultimo">Aún sin pedidos</small>
+            </article>
+            <article class="profile-stat">
+              <span>Pendientes</span>
+              <strong id="perfil-stat-pendientes">0</strong>
+              <small>Por confirmar</small>
+            </article>
+            <article class="profile-stat">
+              <span>Facturas</span>
+              <strong id="perfil-stat-facturas">0</strong>
+              <small>Facturas activas</small>
+            </article>
+            <article class="profile-stat profile-stat-accent">
+              <span>Gasto total</span>
+              <strong id="perfil-stat-gasto">$0.00</strong>
+              <small>En pedidos no cancelados</small>
+            </article>
+          </div>
+        </section>
+
+        <form id="perfil-form-perfil" class="profile-form" onsubmit="guardarPerfilCliente(event)">
+          <div class="profile-grid">
+            <section class="window-panel profile-card" aria-labelledby="perfil-personal-title">
+              <h3 id="perfil-personal-title">Datos personales</h3>
+              <div class="form-group">
+                <label for="perfil-nombre">Nombre completo</label>
+                <input id="perfil-nombre" type="text" maxlength="80" autocomplete="name" required>
+              </div>
+              <div class="grid-2">
+                <div class="form-group">
+                  <label for="perfil-telefono">Teléfono</label>
+                  <input id="perfil-telefono" type="tel" maxlength="20" autocomplete="tel">
+                </div>
+                <div class="form-group">
+                  <label for="perfil-email">Correo de acceso</label>
+                  <input id="perfil-email" type="email" autocomplete="email" readonly aria-describedby="perfil-email-ayuda">
+                </div>
+              </div>
+              <p id="perfil-email-ayuda" class="profile-help">Para cambiar tu correo de acceso usa la sección «Correo electrónico»; te enviaremos un enlace de verificación a la nueva dirección.</p>
+              <div class="form-group">
+                <label for="perfil-direccion">Dirección</label>
+                <textarea id="perfil-direccion" rows="3" maxlength="500" autocomplete="street-address"></textarea>
+              </div>
+            </section>
+
+            <section class="window-panel profile-card" aria-labelledby="perfil-fiscal-title">
+              <h3 id="perfil-fiscal-title">Datos fiscales</h3>
+              <p class="profile-help">Se guardan para agilizar tus facturas. Si no facturas, puedes dejar esta sección vacía.</p>
+              <div class="grid-2">
+                <div class="form-group">
+                  <label for="perfil-rfc">RFC</label>
+                  <input id="perfil-rfc" type="text" maxlength="13" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Ej. CAPR900101ABC">
+                </div>
+                <div class="form-group">
+                  <label for="perfil-fiscal-regimen">Régimen fiscal</label>
+                  <select id="perfil-fiscal-regimen">
+                    <option value="">Selecciona un régimen</option>
+                    <option value="601">601 - General de Ley Personas Morales</option>
+                    <option value="603">603 - Personas Morales con Fines no Lucrativos</option>
+                    <option value="605">605 - Sueldos y Salarios e Ingresos Asimilados a Salarios</option>
+                    <option value="606">606 - Arrendamiento</option>
+                    <option value="608">608 - Demás ingresos</option>
+                    <option value="612">612 - Personas Físicas con Actividades Empresariales y Profesionales</option>
+                    <option value="615">615 - Régimen de los ingresos por obtención de premios</option>
+                    <option value="616">616 - Sin obligaciones fiscales</option>
+                    <option value="621">621 - Incorporación Fiscal</option>
+                    <option value="625">625 - Régimen de las Actividades Empresariales con ingresos a través de Plataformas Tecnológicas</option>
+                    <option value="626">626 - Régimen Simplificado de Confianza</option>
+                  </select>
+                </div>
+              </div>
+              <div class="form-group">
+                <label for="perfil-fiscal-razon">Razón social</label>
+                <input id="perfil-fiscal-razon" type="text" maxlength="150" autocomplete="organization">
+              </div>
+              <div class="grid-2">
+                <div class="form-group">
+                  <label for="perfil-fiscal-cp">Código postal fiscal</label>
+                  <input id="perfil-fiscal-cp" type="text" maxlength="5" inputmode="numeric" autocomplete="postal-code" placeholder="5 dígitos">
+                </div>
+                <div class="form-group">
+                  <label for="perfil-fiscal-correo">Correo para facturación</label>
+                  <input id="perfil-fiscal-correo" type="email" maxlength="100" autocomplete="email" placeholder="facturacion@ejemplo.com">
+                </div>
+              </div>
+              <div class="grid-2">
+                <div class="form-group">
+                  <label for="perfil-fiscal-calle">Calle y número</label>
+                  <input id="perfil-fiscal-calle" type="text" maxlength="80" autocomplete="address-line1">
+                </div>
+                <div class="form-group">
+                  <label for="perfil-fiscal-colonia">Colonia</label>
+                  <input id="perfil-fiscal-colonia" type="text" maxlength="60" autocomplete="address-line2">
+                </div>
+              </div>
+            </section>
+          </div>
+          <div class="profile-save-row">
+            <p class="profile-help">Los cambios se guardan en tu cuenta Capri.</p>
+            <button class="btn btn-primary" type="submit">Guardar cambios del perfil</button>
+          </div>
         </form>
-        <p id="perfil-status" class="login-hint" role="status" aria-live="polite"></p>
-        <hr>
-        <h3>Cambiar contraseña</h3>
-        <form onsubmit="cambiarPasswordCliente(event)">
-          <div class="form-group">
-            <label for="perfil-password-actual">Contraseña actual</label>
-            <input id="perfil-password-actual" type="password" autocomplete="current-password" required>
-          </div>
-          <div class="grid-2">
-            <div class="form-group">
-              <label for="perfil-password-nueva">Nueva contraseña</label>
-              <input id="perfil-password-nueva" type="password" minlength="8" maxlength="200" autocomplete="new-password" required>
-            </div>
-            <div class="form-group">
-              <label for="perfil-password-confirmar">Confirmar nueva contraseña</label>
-              <input id="perfil-password-confirmar" type="password" minlength="8" maxlength="200" autocomplete="new-password" required>
-            </div>
-          </div>
-          <button class="btn btn-outline" type="submit">Actualizar contraseña</button>
-        </form>
+        <p id="perfil-status" class="profile-status login-hint" role="status" aria-live="polite"></p>
+        <div class="profile-grid">
+          <section class="window-panel profile-card" aria-labelledby="perfil-correo-title">
+            <h3 id="perfil-correo-title">Correo electrónico</h3>
+            <p class="profile-help">Tu correo de acceso actual es <strong id="perfil-correo-actual">—</strong>. Para cambiarlo, escribe el nuevo correo y confirma el enlace que enviaremos a esa dirección.</p>
+            <form onsubmit="solicitarCambioCorreo(event)">
+              <div class="form-group">
+                <label for="perfil-nuevo-correo">Nuevo correo electrónico</label>
+                <input id="perfil-nuevo-correo" type="email" maxlength="100" autocomplete="email" placeholder="nuevo@ejemplo.com" required>
+              </div>
+              <div id="perfil-correo-pendiente" class="profile-pending hidden" role="status"></div>
+              <button id="perfil-correo-submit" class="btn btn-outline" type="submit">Enviar enlace de verificación</button>
+              <p class="profile-help">El enlace vence 30 minutos después de solicitarlo, es de un solo uso y el cambio no se aplica hasta que lo confirmes.</p>
+            </form>
+          </section>
+          <section class="window-panel profile-card" aria-labelledby="perfil-password-title">
+            <h3 id="perfil-password-title">Cambiar contraseña</h3>
+            <form onsubmit="cambiarPasswordCliente(event)">
+              <div class="form-group">
+                <label for="perfil-password-actual">Contraseña actual</label>
+                <input id="perfil-password-actual" type="password" autocomplete="current-password" required>
+              </div>
+              <div class="grid-2">
+                <div class="form-group">
+                  <label for="perfil-password-nueva">Nueva contraseña</label>
+                  <input id="perfil-password-nueva" type="password" minlength="8" maxlength="200" autocomplete="new-password" required>
+                </div>
+                <div class="form-group">
+                  <label for="perfil-password-confirmar">Confirmar contraseña</label>
+                  <input id="perfil-password-confirmar" type="password" minlength="8" maxlength="200" autocomplete="new-password" required>
+                </div>
+              </div>
+              <button class="btn btn-outline" type="submit">Actualizar contraseña</button>
+            </form>
+          </section>
+        </div>
       </div>
     </section>
 
