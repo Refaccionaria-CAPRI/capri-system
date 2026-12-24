@@ -114,6 +114,23 @@
       </div>
     </section>
 
+<dialog id="modal-stock-confirmation" class="stock-confirmation-dialog" aria-labelledby="stock-confirmation-title">
+  <div class="stock-confirmation-content">
+    <div class="stock-confirmation-header">
+      <div>
+        <span class="checkout-step-label">DISPONIBILIDAD</span>
+        <h2 id="stock-confirmation-title">Algunas piezas no tienen existencias</h2>
+      </div>
+      <button class="btn btn-outline btn-sm" type="button" onclick="cerrarConfirmacionStock()" aria-label="Cerrar">Cerrar</button>
+    </div>
+    <p id="stock-confirmation-message" class="stock-confirmation-message"></p>
+    <ul id="stock-confirmation-items" class="stock-confirmation-items"></ul>
+    <div class="stock-confirmation-actions">
+      <button class="btn btn-outline" type="button" onclick="cerrarConfirmacionStock()">Revisar carrito</button>
+      <a id="stock-confirmation-whatsapp" class="btn btn-primary" href="#" target="_blank" rel="noopener noreferrer" onclick="confirmarSolicitudStock(event)">Solicitar por WhatsApp y continuar</a>
+    </div>
+  </div>
+</dialog>
 
 </main>
 <footer class="site-footer"><p>© Capri. <a href="catalogo.html">Catálogo</a> · <a href="contacto.html">Contacto</a> · <a href="aviso-privacidad.html">Aviso de privacidad</a> · <a href="terminos.html">Términos y condiciones</a></p></footer>

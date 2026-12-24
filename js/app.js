@@ -51,6 +51,7 @@ const DB = {
 };
 
 let carrito = JSON.parse(localStorage.getItem('capri-carrito') || '[]');
+let productoDetalleActivoId = null;
 let adminAutenticado = false;
 let usuarioActivo = null;
 let apiConectada = false;
@@ -624,8 +625,8 @@ function configurarHero() {
 
 function cotizarPorWhatsApp(id) {
   const producto = DB.productos.find(p => p.id === id);
-  if (!WHATSAPP_NUMBER) { toast('El número de WhatsApp está pendiente de configurar.'); return; }
-  const texto = `Hola, quisiera cotizar: ${producto?.nombre || id} (${id}).`;
+  if (!/^\d{10,15}$/.test(WHATSAPP_NUMBER)) { toast('El número de WhatsApp está pendiente de configurar.'); return; }
+  const texto = `Hola, quisiera solicitar por WhatsApp esta pieza:\nProducto: ${producto?.nombre || id}\nCódigo: ${id}\nCantidad solicitada: 1`;
   window.open(`https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(texto)}`, '_blank', 'noopener,noreferrer');
 }
 
@@ -2294,7 +2295,7 @@ function renderCatalogo(modo = 'cli') {
   const cat = campoCategoria?.value || '';
 
   const filtrados = DB.productos.filter(p => {
-    const texto = `${p.nombre} ${p.caracteristicas} ${p.marca || ''} ${p.modelo || ''}`.toLowerCase();
+    const texto = `${p.nombre} ${p.caracteristicas} ${p.compatibilidades || ''} ${p.marca || ''} ${p.modelo || ''}`.toLowerCase();
     const matchQ = texto.includes(q);
     const matchCat = !cat || p.categoria === cat;
     return matchQ && matchCat;
@@ -2313,27 +2314,35 @@ function renderCatalogo(modo = 'cli') {
       const imagenes = Array.isArray(p.imagenes) ? p.imagenes : [];
       const indice = imagenes.length ? ((indiceImagenProducto[p.id] || 0) % imagenes.length) : 0;
       const imagen = imagenes[indice];
+      const tieneStock = Number(p.stock) > 0;
+      const cardClick = esCli
+        ? `onclick="if (!event.target.closest('button,a')) abrirDetalleProducto('${escaparHTML(p.id)}')"`
+        : '';
       return `
-      <article class="product-card ${p.disponible === false ? 'product-card-disabled' : ''}">
+      <article class="product-card ${p.disponible === false ? 'product-card-disabled' : ''}" ${cardClick}>
         <div class="product-gallery ${imagen ? '' : 'product-gallery-empty'}">
           ${imagen ? `<img src="${escaparHTML(urlImagenProducto(imagen))}" alt="${escaparHTML(p.nombre)}" loading="lazy">` : `<div class="product-image-placeholder"><span>CAPRI</span><small>${escaparHTML(p.categoria)}</small></div>`}
-          ${imagenes.length > 1 ? `<button class="gallery-arrow gallery-prev" aria-label="Foto anterior" onclick="cambiarImagenProducto('${escaparHTML(p.id)}',${(indice + imagenes.length - 1) % imagenes.length})">‹</button><button class="gallery-arrow gallery-next" aria-label="Foto siguiente" onclick="cambiarImagenProducto('${escaparHTML(p.id)}',${(indice + 1) % imagenes.length})">›</button><span class="gallery-count">${indice + 1} / ${imagenes.length}</span>` : ''}
+          ${imagenes.length > 1 ? `<button class="gallery-arrow gallery-prev" aria-label="Foto anterior" onclick="event.stopPropagation();cambiarImagenProducto('${escaparHTML(p.id)}',${(indice + imagenes.length - 1) % imagenes.length})">‹</button><button class="gallery-arrow gallery-next" aria-label="Foto siguiente" onclick="event.stopPropagation();cambiarImagenProducto('${escaparHTML(p.id)}',${(indice + 1) % imagenes.length})">›</button><span class="gallery-count">${indice + 1} / ${imagenes.length}</span>` : ''}
           <span class="product-cat">${escaparHTML(p.categoria)} · ${escaparHTML(p.id)}</span>
         </div>
-        <div class="product-info">
-          <h3>${escaparHTML(p.nombre)}</h3>
-          <div class="product-desc">${escaparHTML(p.caracteristicas || 'Consulta disponibilidad y detalles.')}</div>
-          <div class="product-meta">${escaparHTML(p.marca || 'Marca Capri')} · ${escaparHTML(p.modelo || 'Modelo por confirmar')}</div>
-          <div class="product-stock ${p.stock > 0 ? 'in-stock' : 'out-stock'}">${p.stock > 0 ? `Disponible · ${p.stock} en existencia` : 'Sin stock'}</div>
+        <div class="product-info ${esCli ? 'product-info-with-price' : ''}">
+          <div class="product-info-copy">
+            <h3>${esCli ? `<button class="product-title-button" type="button" onclick="event.stopPropagation();abrirDetalleProducto('${escaparHTML(p.id)}')">${escaparHTML(p.nombre)}</button>` : escaparHTML(p.nombre)}</h3>
+            <div class="product-meta">${escaparHTML(p.marca || 'Marca Capri')} · ${escaparHTML(p.modelo || 'Modelo por confirmar')}</div>
+            <div class="product-stock ${tieneStock ? 'in-stock' : 'out-stock'}">${tieneStock ? 'Disponible' : 'Sin existencias'}</div>
+          </div>
+          ${esCli ? `<span class="price product-info-price">$${Number(p.precio || 0).toLocaleString('es-MX')}</span>` : ''}
         </div>
         <div class="product-footer">
-          <span class="price">$${Number(p.precio || 0).toLocaleString('es-MX')}</span>
+          ${esCli ? '' : `<span class="price">$${Number(p.precio || 0).toLocaleString('es-MX')}</span>`}
           ${esCli
-            ? `<div class="product-actions"><button class="btn-whatsapp" onclick="cotizarPorWhatsApp('${escaparHTML(p.id)}')"><span aria-hidden="true">💬</span> Cotizar por WhatsApp</button><button class="btn btn-primary btn-sm" ${p.stock <= 0 ? 'disabled' : ''} onclick="agregarAlCarrito('${escaparHTML(p.id)}')">+ Agregar al carrito</button></div>`
+            ? `<div class="product-actions">${tieneStock
+              ? `<button class="btn btn-primary btn-sm" onclick="event.stopPropagation();comprarAhora('${escaparHTML(p.id)}')">Comprar ahora</button><button class="btn btn-outline btn-sm" onclick="event.stopPropagation();agregarAlCarrito('${escaparHTML(p.id)}')">+ Agregar al carrito</button>`
+              : `<button class="btn-whatsapp" onclick="event.stopPropagation();cotizarPorWhatsApp('${escaparHTML(p.id)}')"><span aria-hidden="true">💬</span> Solicitar por WhatsApp</button><button class="btn btn-primary btn-sm" onclick="event.stopPropagation();agregarAlCarrito('${escaparHTML(p.id)}')">+ Añadir al carrito</button>`}</div>`
             : `<div class="product-admin-actions">
                 <span class="pill ${p.disponible === false ? 'pill-warn' : 'pill-ok'}">${p.disponible === false ? 'Baja' : 'Activo'}</span>
-                <button class="btn btn-outline btn-sm" type="button" onclick="abrirEdicionProductoAdmin('${escaparHTML(p.id)}')">Editar</button>
-                <button class="btn ${p.disponible === false ? 'btn-outline' : 'btn-danger'} btn-sm" type="button" onclick="cambiarDisponibilidadProductoAdmin('${escaparHTML(p.id)}', this)">${p.disponible === false ? 'Reactivar' : 'Dar de baja'}</button>
+                <button class="btn btn-outline btn-sm" type="button" onclick="event.stopPropagation();abrirEdicionProductoAdmin('${escaparHTML(p.id)}')">Editar</button>
+                <button class="btn ${p.disponible === false ? 'btn-outline' : 'btn-danger'} btn-sm" type="button" onclick="event.stopPropagation();cambiarDisponibilidadProductoAdmin('${escaparHTML(p.id)}', this)">${p.disponible === false ? 'Reactivar' : 'Dar de baja'}</button>
               </div>`}
         </div>
       </article>`;
@@ -2341,6 +2350,63 @@ function renderCatalogo(modo = 'cli') {
   }
 
   if (!esCli) renderTablaInventario();
+}
+
+function abrirDetalleProducto(id) {
+  const producto = DB.productos.find(p => p.id === id);
+  const modal = document.getElementById('modal-detalle-producto');
+  const contenido = document.getElementById('detalle-producto-contenido');
+  const titulo = document.getElementById('detalle-producto-titulo');
+  if (!producto || !modal || !contenido || !titulo) return;
+
+  productoDetalleActivoId = id;
+  titulo.textContent = producto.nombre;
+  const imagenes = Array.isArray(producto.imagenes) ? producto.imagenes : [];
+  const tieneStock = Number(producto.stock) > 0;
+  const descripcion = producto.caracteristicas || 'Sin descripción disponible.';
+  const compatibilidades = producto.compatibilidades || 'Compatibilidades por confirmar.';
+  contenido.innerHTML = `
+    <div class="product-detail-gallery">
+      ${imagenes.length
+        ? `<img id="detalle-producto-imagen-principal" src="${escaparHTML(urlImagenProducto(imagenes[0]))}" alt="${escaparHTML(producto.nombre)}">`
+        : `<div class="product-detail-placeholder"><strong>CAPRI</strong><span>Imagen no disponible</span></div>`}
+      ${imagenes.length > 1 ? `<div class="product-detail-thumbnails">${imagenes.map((imagen, indice) => `<button type="button" class="${indice === 0 ? 'active' : ''}" aria-label="Ver imagen ${indice + 1}" aria-pressed="${indice === 0}" onclick="cambiarImagenDetalleProducto(${indice})"><img src="${escaparHTML(urlImagenProducto(imagen))}" alt=""></button>`).join('')}</div>` : ''}
+    </div>
+    <div class="product-detail-copy">
+      <div class="product-detail-price">$${Number(producto.precio || 0).toLocaleString('es-MX')}</div>
+      <div class="product-detail-facts">
+        <div class="product-detail-fact"><small>Código</small><strong>${escaparHTML(producto.id)}</strong></div>
+        <div class="product-detail-fact"><small>Categoría</small><strong>${escaparHTML(producto.categoria || 'Sin categoría')}</strong></div>
+        <div class="product-detail-fact"><small>Marca</small><strong>${escaparHTML(producto.marca || 'Por confirmar')}</strong></div>
+        <div class="product-detail-fact"><small>Modelo</small><strong>${escaparHTML(producto.modelo || 'Por confirmar')}</strong></div>
+        <div class="product-detail-fact"><small>Existencias</small><strong>${tieneStock ? `${Number(producto.stock)} disponibles` : 'Agotado'}</strong></div>
+      </div>
+      <section class="product-detail-section"><h3>Descripción</h3><p>${escaparHTML(descripcion)}</p></section>
+      <section class="product-detail-section"><h3>Compatibilidades</h3><p>${escaparHTML(compatibilidades)}</p></section>
+      <div class="product-detail-actions">${tieneStock
+        ? `<button class="btn btn-primary" type="button" onclick="comprarAhora('${escaparHTML(producto.id)}')">Comprar ahora</button><button class="btn btn-outline" type="button" onclick="agregarAlCarrito('${escaparHTML(producto.id)}')">Agregar al carrito</button>`
+        : `<button class="btn-whatsapp" type="button" onclick="cotizarPorWhatsApp('${escaparHTML(producto.id)}')">Solicitar por WhatsApp</button><button class="btn btn-primary" type="button" onclick="agregarAlCarrito('${escaparHTML(producto.id)}')">Añadir al carrito</button>`}
+      </div>
+    </div>`;
+  modal.showModal();
+}
+
+function cambiarImagenDetalleProducto(indice) {
+  const producto = DB.productos.find(p => p.id === productoDetalleActivoId);
+  const imagenes = Array.isArray(producto?.imagenes) ? producto.imagenes : [];
+  const imagen = imagenes[indice];
+  const principal = document.getElementById('detalle-producto-imagen-principal');
+  if (!imagen || !principal) return;
+  principal.src = urlImagenProducto(imagen);
+  document.querySelectorAll('.product-detail-thumbnails button').forEach((boton, i) => {
+    boton.classList.toggle('active', i === indice);
+    boton.setAttribute('aria-pressed', String(i === indice));
+  });
+}
+
+function cerrarDetalleProducto() {
+  document.getElementById('modal-detalle-producto')?.close();
+  productoDetalleActivoId = null;
 }
 
 function renderTablaInventario() {
@@ -2471,18 +2537,111 @@ async function cambiarEstadoPedido(id, estado, boton) {
 }
 
 // ===================== CARRITO / PEDIDO CLIENTE =====================
+function distribuirExistenciasCarrito() {
+  return carrito.map(item => {
+    const producto = DB.productos.find(p => p.id === item.id);
+    const inventarioDisponible = producto && producto.disponible !== false
+      ? Math.max(0, Math.floor(Number(producto.stock) || 0))
+      : 0;
+    const solicitadas = Math.max(0, Math.floor(Number(item.cant) || 0));
+    const disponibles = Math.min(solicitadas, inventarioDisponible);
+    return {
+      item,
+      producto,
+      stock: inventarioDisponible,
+      solicitadas,
+      disponibles,
+      faltantes: solicitadas - disponibles
+    };
+  });
+}
+
+function urlWhatsAppFaltantes(entradas) {
+  if (!/^\d{10,15}$/.test(WHATSAPP_NUMBER)) return '';
+  const faltantes = entradas.filter(entrada => entrada.faltantes > 0);
+  if (!faltantes.length) return '';
+  const cuerpo = [
+    'Hola, quisiera solicitar estas piezas que no tienen existencias:',
+    ...faltantes.map(({ item, faltantes: cantidad }) =>
+      `- ${item.nombre || item.id} | Código: ${item.id} | Cantidad a solicitar: ${cantidad}`
+    )
+  ].join('\n');
+  return `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(cuerpo)}`;
+}
+
+function mostrarConfirmacionStock(entradas) {
+  const modal = document.getElementById('modal-stock-confirmation');
+  const lista = document.getElementById('stock-confirmation-items');
+  const mensaje = document.getElementById('stock-confirmation-message');
+  const enlace = document.getElementById('stock-confirmation-whatsapp');
+  const faltantes = entradas.filter(entrada => entrada.faltantes > 0);
+  const url = urlWhatsAppFaltantes(entradas);
+  if (!modal || !lista || !mensaje || !enlace) {
+    mostrarErrorPedido('Hay productos sin existencias y no se pudo abrir la confirmación de solicitud.');
+    return;
+  }
+  if (!url) {
+    mostrarErrorPedido('Hay productos sin existencias. Configura un número de WhatsApp válido para solicitar las piezas faltantes.');
+    return;
+  }
+  mensaje.textContent = entradas.some(entrada => entrada.disponibles > 0)
+    ? 'Se abrirá WhatsApp con las cantidades faltantes. El pedido y el pago incluirán únicamente las unidades disponibles.'
+    : 'Se abrirá WhatsApp con todas las piezas solicitadas. Como no hay unidades disponibles, no se enviará un pedido ni se cobrará.';
+  lista.innerHTML = faltantes.map(({ item, stock, faltantes: cantidad }) => `
+    <li><strong>${escaparHTML(item.nombre || item.id)}</strong> · Código ${escaparHTML(item.id)}
+      <small>${stock > 0 ? `${stock} disponible(s); faltan ${cantidad} de ${Number(item.cant || 0)}.` : `Sin existencias; solicitar ${cantidad}.`}</small>
+    </li>`).join('');
+  enlace.href = url;
+  modal.showModal();
+}
+
+function cerrarConfirmacionStock() {
+  document.getElementById('modal-stock-confirmation')?.close();
+}
+
+function confirmarSolicitudStock(event) {
+  const entradas = distribuirExistenciasCarrito();
+  const url = urlWhatsAppFaltantes(entradas);
+  if (!url) {
+    event.preventDefault();
+    cerrarConfirmacionStock();
+    mostrarErrorPedido('No se pudo preparar la solicitud de las piezas faltantes. Revisa el número de WhatsApp configurado.');
+    return;
+  }
+  event.currentTarget.href = url;
+  carrito = entradas
+    .filter(entrada => entrada.disponibles > 0 && entrada.producto)
+    .map(entrada => ({ ...entrada.item, ...entrada.producto, cant: entrada.disponibles }));
+  cerrarConfirmacionStock();
+  actualizarCarritoUI();
+  if (!carrito.length) {
+    mostrarErrorPedido('La solicitud se abrió en WhatsApp. No hay unidades disponibles para continuar con el pedido.');
+    return;
+  }
+  const boton = document.querySelector('#checkout-form button[type="submit"]');
+  registrarPedidoCliente(boton);
+}
+
 function agregarAlCarrito(id) {
   const prod = DB.productos.find(p => p.id === id);
-  if (!prod) return;
+  if (!prod) return false;
   const existente = carrito.find(i => i.id === id);
+  const stock = prod.disponible === false ? 0 : Math.max(0, Number(prod.stock) || 0);
   if (existente) {
-    if (existente.cant >= prod.stock) { toast('Stock máximo alcanzado'); return; }
+    if (stock > 0 && existente.cant >= stock) { toast('Stock máximo alcanzado'); return false; }
+    if (stock <= 0 && existente.cant >= 10000) { toast('Se alcanzó el máximo de piezas por producto.'); return false; }
     existente.cant++;
   } else {
     carrito.push({ ...prod, cant: 1 });
   }
   actualizarCarritoUI();
   toast(`Agregado: ${prod.nombre}`);
+  return true;
+}
+
+function comprarAhora(id) {
+  if (!agregarAlCarrito(id)) return;
+  window.location.href = window.location.pathname.split('/').includes('pages') ? 'carrito.html' : 'pages/carrito.html';
 }
 
 function actualizarCarritoUI() {
@@ -2497,22 +2656,27 @@ function actualizarCarritoUI() {
     contenedores.forEach(cont => { cont.innerHTML = '<p class="cart-empty">Tu carrito está vacío. Agrega productos desde el catálogo.</p>'; });
     return;
   }
-  const subtotal = carrito.reduce((s, i) => s + i.precio * i.cant, 0);
+  const existencias = distribuirExistenciasCarrito();
+  const hayFaltantes = existencias.some(entrada => entrada.faltantes > 0);
+  const subtotal = existencias.reduce((s, entrada) => s + Number(entrada.item.precio || 0) * entrada.disponibles, 0);
   const iva = subtotal * 0.16;
   const total = subtotal + iva;
-  const filas = carrito.map(i => `
+  const filas = existencias.map(({ item, disponibles, faltantes }) => `
     <div class="cart-item-row">
-      <div><strong>${escaparHTML(i.nombre)}</strong><div class="cart-item-price">$${Number(i.precio || 0).toLocaleString()} c/u</div></div>
+      <div><strong>${escaparHTML(item.nombre)}</strong><div class="cart-item-price">$${Number(item.precio || 0).toLocaleString()} c/u</div>
+        <div class="cart-stock-notice ${faltantes ? 'cart-stock-missing' : ''}">${disponibles > 0 ? `${disponibles} disponible(s) para pago` : 'Sin unidades disponibles para pago'}${faltantes ? ` · ${faltantes} por solicitar en WhatsApp` : ''}</div>
+      </div>
       <div class="cart-item-controls">
-        <button class="btn btn-outline btn-sm" onclick="cambiarCantidad('${escaparHTML(i.id)}', -1)" aria-label="Quitar una unidad">−</button>
-        <span>${Number(i.cant || 0)}</span>
-        <button class="btn btn-outline btn-sm" onclick="cambiarCantidad('${escaparHTML(i.id)}', 1)" aria-label="Agregar una unidad">+</button>
-        <button class="btn btn-outline btn-sm cart-remove" onclick="quitarDelCarrito('${escaparHTML(i.id)}')" aria-label="Eliminar producto">×</button>
+        <button class="btn btn-outline btn-sm" onclick="cambiarCantidad('${escaparHTML(item.id)}', -1)" aria-label="Quitar una unidad">−</button>
+        <span>${Number(item.cant || 0)}</span>
+        <button class="btn btn-outline btn-sm" onclick="cambiarCantidad('${escaparHTML(item.id)}', 1)" aria-label="Agregar una unidad">+</button>
+        <button class="btn btn-outline btn-sm cart-remove" onclick="quitarDelCarrito('${escaparHTML(item.id)}')" aria-label="Eliminar producto">×</button>
       </div>
     </div>
   `).join('');
   const resumen = `
     <div class="cart-summary">
+      ${hayFaltantes ? '<p class="cart-stock-summary-note">Las unidades sin existencias se solicitarán por WhatsApp y no se incluyen en el importe.</p>' : ''}
       <div><span>Subtotal:</span><strong>$${subtotal.toLocaleString()}</strong></div>
       <div><span>IVA (16%):</span><strong>$${iva.toLocaleString()}</strong></div>
       <div class="cart-total"><span>Total:</span><strong>$${total.toLocaleString()}</strong></div>
@@ -2529,7 +2693,9 @@ function cambiarCantidad(id, delta) {
   const prod = DB.productos.find(p => p.id === id);
   const nueva = item.cant + delta;
   if (nueva <= 0) { quitarDelCarrito(id); return; }
-  if (nueva > prod.stock) { toast('Stock máximo alcanzado'); return; }
+  const stock = prod && prod.disponible !== false ? Math.max(0, Number(prod.stock) || 0) : 0;
+  if (stock > 0 && nueva > stock) { toast('Stock máximo alcanzado'); return; }
+  if (stock <= 0 && nueva > 10000) { toast('Se alcanzó el máximo de piezas por producto.'); return; }
   item.cant = nueva;
   actualizarCarritoUI();
 }
@@ -3045,6 +3211,11 @@ async function registrarPedidoCliente(boton) {
     mostrarErrorPedido('La fecha de entrega no es válida.');
     return;
   }
+  const existencias = distribuirExistenciasCarrito();
+  if (existencias.some(entrada => entrada.faltantes > 0)) {
+    mostrarConfirmacionStock(existencias);
+    return;
+  }
   const pagoEnLinea = esMetodoPagoEnLinea(datos.metodoPago);
   operacionPedidoEnCurso = true;
   if (boton) {
@@ -3309,6 +3480,7 @@ function abrirEdicionProductoAdmin(id) {
   document.getElementById('editar-prod-marca').value = producto.marca || '';
   document.getElementById('editar-prod-modelo').value = producto.modelo || '';
   document.getElementById('editar-prod-carac').value = producto.caracteristicas || '';
+  document.getElementById('editar-prod-compatibilidades').value = producto.compatibilidades || '';
   document.getElementById('editar-prod-costo').value = Number(producto.costo || 0);
   document.getElementById('editar-prod-precio').value = Number(producto.precio || 0);
   document.getElementById('editar-prod-stock').value = Number(producto.stock || 0);
@@ -3334,6 +3506,7 @@ async function guardarEdicionProductoAdmin(event) {
     marca: document.getElementById('editar-prod-marca').value.trim(),
     modelo: document.getElementById('editar-prod-modelo').value.trim(),
     caracteristicas: document.getElementById('editar-prod-carac').value.trim(),
+    compatibilidades: document.getElementById('editar-prod-compatibilidades').value.trim(),
     costo: Number(document.getElementById('editar-prod-costo').value),
     precio: Number(document.getElementById('editar-prod-precio').value),
     stock: Number(document.getElementById('editar-prod-stock').value),
@@ -3389,6 +3562,7 @@ async function altaProductoAdmin() {
   const marca = document.getElementById('adm-prod-marca').value.trim();
   const modelo = document.getElementById('adm-prod-modelo').value.trim();
   const carac = document.getElementById('adm-prod-carac').value.trim();
+  const compatibilidades = document.getElementById('adm-prod-compatibilidades').value.trim();
   const costo = parseFloat(document.getElementById('adm-prod-costo').value) || 0;
   const precio = parseFloat(document.getElementById('adm-prod-precio').value) || 0;
   const stock = parseInt(document.getElementById('adm-prod-stock').value, 10) || 0;
@@ -3403,10 +3577,10 @@ async function altaProductoAdmin() {
     toast('Selecciona hasta 8 imágenes JPG, PNG o WebP de máximo 5 MB cada una.'); return;
   }
 
-  const nuevo = { id, nombre, categoria: cat, marca, modelo, caracteristicas: carac, costo, precio, stock, stockMin, proveedorId };
+  const nuevo = { id, nombre, categoria: cat, marca, modelo, caracteristicas: carac, compatibilidades, costo, precio, stock, stockMin, proveedorId };
   try {
     const form = new FormData();
-    Object.entries({id,nombre,categoria:cat,marca,modelo,caracteristicas:carac,costo,precio,stock,stockMin,proveedorId}).forEach(([k,v]) => form.append(k, v));
+    Object.entries({id,nombre,categoria:cat,marca,modelo,caracteristicas:carac,compatibilidades,costo,precio,stock,stockMin,proveedorId}).forEach(([k,v]) => form.append(k, v));
     archivos.forEach(file => form.append('imagenes[]', file));
     if (!csrfToken) await obtenerCsrfToken();
     let response = await fetch(`${API_URL}?ruta=productos`, {
@@ -3442,6 +3616,7 @@ async function altaProductoAdmin() {
   document.getElementById('adm-prod-marca').value = '';
   document.getElementById('adm-prod-modelo').value = '';
   document.getElementById('adm-prod-carac').value = '';
+  document.getElementById('adm-prod-compatibilidades').value = '';
   if (inputImagenes) inputImagenes.value = '';
   const preview = document.getElementById('adm-prod-images-preview');
   if (preview) preview.innerHTML = '';

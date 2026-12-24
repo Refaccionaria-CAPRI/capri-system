@@ -2199,7 +2199,7 @@ try {
         $esAdmin = $user !== null && ($user['ROL'] ?? '') === 'ADMIN';
         $includeDisabled = ($_GET['todos'] ?? '') === '1' && $esAdmin;
         $sql = "SELECT p.ID_PRODUCTO, p.NOMBRE_PRODUCTO, COALESCE(c.NOMBRE_CATEGORIA, 'Sin categoría') AS CATEGORIA,
-                    p.MARCA, p.MODELO, p.DESCRIPCION_PRODUCTO, p.COSTO, p.PRECIO_VENTA, p.STOCK, p.STOCK_MINIMO, p.DISPONIBLE,
+                    p.MARCA, p.MODELO, p.DESCRIPCION_PRODUCTO, p.COMPATIBILIDADES, p.COSTO, p.PRECIO_VENTA, p.STOCK, p.STOCK_MINIMO, p.DISPONIBLE,
                     (SELECT pp.ID_PROVEEDOR FROM PRODUCTO_PROVEEDOR pp WHERE pp.ID_PRODUCTO = p.ID_PRODUCTO LIMIT 1) AS ID_PROVEEDOR
              FROM PRODUCTO p LEFT JOIN CATEGORIA c ON c.ID_CATEGORIA = p.ID_CATEGORIA";
         if (!$includeDisabled) $sql .= " WHERE p.DISPONIBLE = 1";
@@ -2209,6 +2209,7 @@ try {
             $item = [
                 'id' => $p['ID_PRODUCTO'], 'nombre' => $p['NOMBRE_PRODUCTO'], 'categoria' => $p['CATEGORIA'],
                 'marca' => $p['MARCA'] ?? '', 'modelo' => $p['MODELO'] ?? '', 'caracteristicas' => $p['DESCRIPCION_PRODUCTO'] ?? '',
+                'compatibilidades' => $p['COMPATIBILIDADES'] ?? '',
                 'precio' => (float)$p['PRECIO_VENTA'], 'stock' => (int)$p['STOCK'],
                 'disponible' => (int)$p['DISPONIBLE'] === 1,
                 'imagenes' => $images[(string)$p['ID_PRODUCTO']] ?? [],
@@ -2236,13 +2237,14 @@ try {
         $brand = trim((string)($_POST['marca'] ?? ''));
         $model = trim((string)($_POST['modelo'] ?? ''));
         $features = trim((string)($_POST['caracteristicas'] ?? ''));
+        $compatibilities = trim((string)($_POST['compatibilidades'] ?? ''));
         $images = $_FILES['imagenes'] ?? null;
         $fileCount = is_array($images['name'] ?? null) ? count($images['name']) : 0;
         if (!preg_match('/^[A-Za-z0-9_-]{1,20}$/', $id) || $name === '' || longitudTexto($name) > 80 || $category === '' || longitudTexto($category) > 40 || $fileCount > 8) {
             responder(422, ['error' => 'Revisa el SKU, el nombre, la categoría y el máximo de 8 fotos.']);
         }
-        if (longitudTexto($brand) > 30 || longitudTexto($model) > 30 || longitudTexto($features) > 2000) {
-            responder(422, ['error' => 'La marca y el modelo admiten máximo 30 caracteres; las características, máximo 2000.']);
+        if (longitudTexto($brand) > 30 || longitudTexto($model) > 30 || longitudTexto($features) > 2000 || longitudTexto($compatibilities) > 2000) {
+            responder(422, ['error' => 'La marca y el modelo admiten máximo 30 caracteres; las características y compatibilidades, máximo 2000.']);
         }
         $cost = montoValido($_POST['costo'] ?? 0);
         $price = montoValido($_POST['precio'] ?? 0);
@@ -2260,8 +2262,8 @@ try {
         $uploaded = [];
         try {
             $pdo->beginTransaction();
-            $create = $pdo->prepare('INSERT INTO PRODUCTO (ID_PRODUCTO, ID_CATEGORIA, ID_USUARIO_ALTA, NOMBRE_PRODUCTO, DESCRIPCION_PRODUCTO, MARCA, MODELO, COSTO, PRECIO_VENTA, STOCK, STOCK_MINIMO) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
-            $create->execute([$id, $categoryId, (int)($_SESSION['user_id'] ?? 0) ?: null, $name, $features, $brand ?: null, $model ?: null, $cost, $price, $stock, $stockMin]);
+            $create = $pdo->prepare('INSERT INTO PRODUCTO (ID_PRODUCTO, ID_CATEGORIA, ID_USUARIO_ALTA, NOMBRE_PRODUCTO, DESCRIPCION_PRODUCTO, COMPATIBILIDADES, MARCA, MODELO, COSTO, PRECIO_VENTA, STOCK, STOCK_MINIMO) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+            $create->execute([$id, $categoryId, (int)($_SESSION['user_id'] ?? 0) ?: null, $name, $features, $compatibilities ?: null, $brand ?: null, $model ?: null, $cost, $price, $stock, $stockMin]);
             if ($providerId > 0) {
                 $pdo->prepare('INSERT INTO PRODUCTO_PROVEEDOR (ID_PRODUCTO, ID_PROVEEDOR, COSTO_ACORDADO) VALUES (?, ?, ?)')->execute([$id, $providerId, $cost]);
             }
@@ -2293,7 +2295,7 @@ try {
             if ($e instanceof PDOException && str_contains($e->getMessage(), '1062')) responder(409, ['error' => 'Ese SKU ya está registrado.']);
             throw $e;
         }
-        responder(201, ['producto' => ['id'=>$id, 'nombre'=>$name, 'categoria'=>$category, 'marca'=>$brand, 'modelo'=>$model, 'caracteristicas'=>$features, 'costo'=>$cost, 'precio'=>$price, 'stock'=>$stock, 'stockMin'=>$stockMin, 'proveedorId'=>$providerId > 0 ? (string)$providerId : '', 'disponible'=>true, 'imagenes'=>array_map(static fn($file) => 'uploads/productos/' . rawurlencode($id) . '/' . basename($file), $uploaded)]]);
+        responder(201, ['producto' => ['id'=>$id, 'nombre'=>$name, 'categoria'=>$category, 'marca'=>$brand, 'modelo'=>$model, 'caracteristicas'=>$features, 'compatibilidades'=>$compatibilities, 'costo'=>$cost, 'precio'=>$price, 'stock'=>$stock, 'stockMin'=>$stockMin, 'proveedorId'=>$providerId > 0 ? (string)$providerId : '', 'disponible'=>true, 'imagenes'=>array_map(static fn($file) => 'uploads/productos/' . rawurlencode($id) . '/' . basename($file), $uploaded)]]);
     }
 
     if (($method === 'PUT' || $method === 'PATCH') && $route === 'productos') {
@@ -2309,6 +2311,8 @@ try {
         if ($name === '' || longitudTexto($name) > 80) responder(422, ['error' => 'El nombre del producto es obligatorio y admite máximo 80 caracteres.']);
         $features = array_key_exists('caracteristicas', $input) ? trim((string)$input['caracteristicas']) : (string)($current['DESCRIPCION_PRODUCTO'] ?? '');
         if (longitudTexto($features) > 2000) responder(422, ['error' => 'Las características admiten máximo 2000 caracteres.']);
+        $compatibilities = array_key_exists('compatibilidades', $input) ? trim((string)$input['compatibilidades']) : (string)($current['COMPATIBILIDADES'] ?? '');
+        if (longitudTexto($compatibilities) > 2000) responder(422, ['error' => 'Las compatibilidades admiten máximo 2000 caracteres.']);
         $brand = array_key_exists('marca', $input) ? trim((string)$input['marca']) : (string)($current['MARCA'] ?? '');
         $model = array_key_exists('modelo', $input) ? trim((string)$input['modelo']) : (string)($current['MODELO'] ?? '');
         if (longitudTexto($brand) > 30 || longitudTexto($model) > 30) responder(422, ['error' => 'La marca y el modelo admiten máximo 30 caracteres.']);
@@ -2339,10 +2343,11 @@ try {
         $disponible = array_key_exists('disponible', $input) ? ((int)!empty($input['disponible'])) : (int)$current['DISPONIBLE'];
         $pdo->beginTransaction();
         try {
-            $pdo->prepare('UPDATE PRODUCTO SET ID_CATEGORIA = ?, NOMBRE_PRODUCTO = ?, DESCRIPCION_PRODUCTO = ?, MARCA = ?, MODELO = ?, COSTO = ?, PRECIO_VENTA = ?, STOCK = ?, STOCK_MINIMO = ?, DISPONIBLE = ? WHERE ID_PRODUCTO = ?')->execute([
+            $pdo->prepare('UPDATE PRODUCTO SET ID_CATEGORIA = ?, NOMBRE_PRODUCTO = ?, DESCRIPCION_PRODUCTO = ?, COMPATIBILIDADES = ?, MARCA = ?, MODELO = ?, COSTO = ?, PRECIO_VENTA = ?, STOCK = ?, STOCK_MINIMO = ?, DISPONIBLE = ? WHERE ID_PRODUCTO = ?')->execute([
                 $categoryId,
                 $name,
                 $features,
+                $compatibilities ?: null,
                 $brand ?: null,
                 $model ?: null,
                 $cost,
@@ -2361,10 +2366,10 @@ try {
             if ($pdo->inTransaction()) $pdo->rollBack();
             throw $e;
         }
-        $stmt = $pdo->prepare("SELECT p.ID_PRODUCTO, p.NOMBRE_PRODUCTO, COALESCE(c.NOMBRE_CATEGORIA, 'Sin categoría') AS CATEGORIA, p.MARCA, p.MODELO, p.DESCRIPCION_PRODUCTO, p.COSTO, p.PRECIO_VENTA, p.STOCK, p.STOCK_MINIMO, p.DISPONIBLE, (SELECT pp.ID_PROVEEDOR FROM PRODUCTO_PROVEEDOR pp WHERE pp.ID_PRODUCTO = p.ID_PRODUCTO LIMIT 1) AS ID_PROVEEDOR FROM PRODUCTO p LEFT JOIN CATEGORIA c ON c.ID_CATEGORIA = p.ID_CATEGORIA WHERE p.ID_PRODUCTO = ? LIMIT 1");
+        $stmt = $pdo->prepare("SELECT p.ID_PRODUCTO, p.NOMBRE_PRODUCTO, COALESCE(c.NOMBRE_CATEGORIA, 'Sin categoría') AS CATEGORIA, p.MARCA, p.MODELO, p.DESCRIPCION_PRODUCTO, p.COMPATIBILIDADES, p.COSTO, p.PRECIO_VENTA, p.STOCK, p.STOCK_MINIMO, p.DISPONIBLE, (SELECT pp.ID_PROVEEDOR FROM PRODUCTO_PROVEEDOR pp WHERE pp.ID_PRODUCTO = p.ID_PRODUCTO LIMIT 1) AS ID_PROVEEDOR FROM PRODUCTO p LEFT JOIN CATEGORIA c ON c.ID_CATEGORIA = p.ID_CATEGORIA WHERE p.ID_PRODUCTO = ? LIMIT 1");
         $stmt->execute([$id]); $p = $stmt->fetch();
         $imgs = $pdo->prepare('SELECT RUTA_IMAGEN FROM PRODUCTO_IMAGEN WHERE ID_PRODUCTO = ? ORDER BY POSICION, ID_IMAGEN'); $imgs->execute([$id]);
-        responder(200, ['producto' => ['id'=>$p['ID_PRODUCTO'],'nombre'=>$p['NOMBRE_PRODUCTO'],'categoria'=>$p['CATEGORIA'],'marca'=>$p['MARCA'] ?? '','modelo'=>$p['MODELO'] ?? '','caracteristicas'=>$p['DESCRIPCION_PRODUCTO'] ?? '','costo'=>(float)$p['COSTO'],'precio'=>(float)$p['PRECIO_VENTA'],'stock'=>(int)$p['STOCK'],'stockMin'=>(int)$p['STOCK_MINIMO'],'proveedorId'=>$p['ID_PROVEEDOR']===null?'':(string)$p['ID_PROVEEDOR'],'disponible'=>(int)$p['DISPONIBLE']===1,'imagenes'=>$imgs->fetchAll(PDO::FETCH_COLUMN)]]);
+        responder(200, ['producto' => ['id'=>$p['ID_PRODUCTO'],'nombre'=>$p['NOMBRE_PRODUCTO'],'categoria'=>$p['CATEGORIA'],'marca'=>$p['MARCA'] ?? '','modelo'=>$p['MODELO'] ?? '','caracteristicas'=>$p['DESCRIPCION_PRODUCTO'] ?? '','compatibilidades'=>$p['COMPATIBILIDADES'] ?? '','costo'=>(float)$p['COSTO'],'precio'=>(float)$p['PRECIO_VENTA'],'stock'=>(int)$p['STOCK'],'stockMin'=>(int)$p['STOCK_MINIMO'],'proveedorId'=>$p['ID_PROVEEDOR']===null?'':(string)$p['ID_PROVEEDOR'],'disponible'=>(int)$p['DISPONIBLE']===1,'imagenes'=>$imgs->fetchAll(PDO::FETCH_COLUMN)]]);
     }
 
     if ($method === 'DELETE' && $route === 'productos') {
