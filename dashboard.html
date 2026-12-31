@@ -407,8 +407,8 @@
       <div class="window-panel" style="max-width:760px;">
         <h3>Facturación desde Administración</h3>
         <div class="form-group">
-          <label>Pedido a facturar</label>
-          <select id="adm-fact-pedido"></select>
+          <label>Pedido confirmado o entregado a facturar</label>
+          <select id="adm-fact-pedido" onchange="sincronizarFormaPagoFactura('adm', this.value)"></select>
         </div>
         <div class="grid-2">
           <div class="form-group">
@@ -454,9 +454,10 @@
           <div class="form-group">
             <label>Forma de pago</label>
             <select id="adm-fact-forma">
-              <option>03 - Transferencia electrónica de fondos</option>
-              <option>04 - Tarjeta de crédito</option>
-              <option>01 - Efectivo</option>
+              <option value="03">03 - Transferencia electrónica de fondos</option>
+              <option value="04">04 - Tarjeta de crédito</option>
+              <option value="01">01 - Efectivo</option>
+              <option value="28">28 - Tarjeta de débito</option>
             </select>
           </div>
           <div class="form-group">
@@ -464,7 +465,7 @@
             <input type="email" id="adm-fact-correo" placeholder="correo@ejemplo.com" maxlength="100">
           </div>
         </div>
-        <button class="btn btn-primary" onclick="elaborarFacturaAdmin()">Elaborar Factura</button>
+        <button class="btn btn-primary" onclick="elaborarFacturaAdmin(this)">Elaborar Factura</button>
         <div id="adm-factura-creada" class="invoice-created-result hidden" aria-live="polite"></div>
       </div>
     </section>

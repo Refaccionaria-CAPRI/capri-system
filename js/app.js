@@ -3245,7 +3245,38 @@ async function registrarPedidoCliente(boton) {
 }
 
 // ===================== FACTURACIÓN CLIENTE =====================
+const FORMAS_PAGO_POR_METODO = {
+  'transferencia bancaria': '03',
+  'efectivo contra entrega': '01',
+  'pago en oxxo o tiendas de servicio': '01',
+  'pago en establecimientos autorizados': '01',
+  'tarjeta de credito': '04',
+  'tarjeta de credito o debito': '04',
+  'tarjeta de debito': '28'
+};
+
+function formaPagoSatDesdeMetodo(metodo) {
+  const clave = String(metodo || '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+  return FORMAS_PAGO_POR_METODO[clave] || '';
+}
+
+function sincronizarFormaPagoFactura(prefijo, pedidoId) {
+  const selectForma = document.getElementById(`${prefijo}-fact-forma`);
+  if (!selectForma) return;
+  const pedido = DB.pedidos.find(p => p.id === pedidoId);
+  const formaPago = formaPagoSatDesdeMetodo(pedido?.metodoPago);
+  if (formaPago && [...selectForma.options].some(opcion => opcion.value === formaPago)) {
+    selectForma.value = formaPago;
+  }
+  selectForma.disabled = prefijo === 'cli' && Boolean(formaPago);
+}
+
 function datosFacturaFormulario(prefijo, pedido) {
+  const formaPagoPedido = prefijo === 'cli' ? formaPagoSatDesdeMetodo(pedido?.metodoPago) : '';
   return {
     pedidoId: pedido?.id || '',
     rfc: document.getElementById(`${prefijo}-fact-rfc`).value.trim() || pedido?.rfc || '',
@@ -3253,7 +3284,7 @@ function datosFacturaFormulario(prefijo, pedido) {
     regimen: document.getElementById(`${prefijo}-fact-regimen`).value,
     cp: document.getElementById(`${prefijo}-fact-cp`).value.trim(),
     uso: document.getElementById(`${prefijo}-fact-uso`).value,
-    formaPago: document.getElementById(`${prefijo}-fact-forma`).value,
+    formaPago: formaPagoPedido || document.getElementById(`${prefijo}-fact-forma`).value,
     metodoPago: prefijo === 'cli' ? 'PUE' : document.getElementById('adm-fact-metodo').value,
     correo: document.getElementById(`${prefijo}-fact-correo`).value.trim()
   };
@@ -3284,6 +3315,7 @@ function renderTarjetaFactura(factura, esAdmin = false) {
       </div>
       <div class="invoice-result-details">
         <div>Fecha: ${escaparHTML(factura.fecha)} · Cliente: <strong>${escaparHTML(factura.cliente || factura.razon)}</strong></div>
+        ${estado === 'CANCELADA' && factura.fechaCancelacion ? `<div>Fecha de cancelación: ${escaparHTML(factura.fechaCancelacion)}</div>` : ''}
         <div>RFC: <strong>${escaparHTML(factura.rfc)}</strong> · Razón social: ${escaparHTML(factura.razon)}</div>
         <div>Subtotal: $${Number(factura.subtotal || 0).toLocaleString('es-MX')} · IVA: $${Number(factura.iva || 0).toLocaleString('es-MX')} · <strong>Total: $${Number(factura.total || 0).toLocaleString('es-MX')}</strong></div>
       </div>
@@ -3324,7 +3356,7 @@ function descargarFactura(id) {
 
   const conceptos = Array.isArray(factura.conceptos) ? factura.conceptos : [];
   const avisoCancelada = String(factura.estado || '').toUpperCase() === 'CANCELADA'
-    ? '<div class="notice notice-cancelled"><strong>FACTURA CANCELADA</strong></div>'
+    ? `<div class="notice notice-cancelled"><strong>FACTURA CANCELADA</strong>${factura.fechaCancelacion ? ` · ${escaparHTML(factura.fechaCancelacion)}` : ''}</div>`
     : '';
   const avisoMuestra = factura.esMuestra
     ? '<div class="notice"><strong>Factura de demostración; no corresponde a una transacción real.</strong></div>'
@@ -3408,17 +3440,27 @@ function formatearMonedaFactura(valor) {
   return '$' + Number(valor || 0).toLocaleString('es-MX', {minimumFractionDigits: 2, maximumFractionDigits: 2});
 }
 
-async function elaborarFacturaCliente() {
+async function elaborarFacturaCliente(boton) {
   if (!apiConectada) {
     toast('El modo de demostración es de solo lectura; no se pueden elaborar facturas.');
     return;
   }
+  if (operacionFacturaEnCurso) {
+    toast('Ya hay una operación de facturación en curso. Espera a que termine.');
+    return;
+  }
   const pedidoId = document.getElementById('cli-pedido-facturar').value;
-  if (!pedidoId) { toast('No hay pedidos pendientes de facturar.'); return; }
+  if (!pedidoId) { toast('No hay pedidos confirmados o entregados pendientes de facturar.'); return; }
   const pedido = DB.pedidos.find(p => p.id === pedidoId);
   if (!pedido) return;
+  if (pedido.facturado || !['CONFIRMADO', 'ENTREGADO'].includes(String(pedido.estado || '').toUpperCase())) {
+    toast('Solo se pueden facturar pedidos confirmados o entregados.');
+    return;
+  }
   const datos = datosFacturaFormulario('cli', pedido);
 
+  operacionFacturaEnCurso = true;
+  if (boton) boton.disabled = true;
   try {
     const resultado = await solicitarAPI('facturas', datos, 'POST');
     DB.facturas.push(resultado.factura);
@@ -3429,6 +3471,9 @@ async function elaborarFacturaCliente() {
     refrescarTodo();
   } catch (error) {
     toast(error.message);
+  } finally {
+    operacionFacturaEnCurso = false;
+    if (boton) boton.disabled = false;
   }
 }
 
@@ -3880,18 +3925,28 @@ async function cambiarEstadoOC(id, estado) {
 }
 
 // ===================== ADMIN: FACTURACIÓN =====================
-async function elaborarFacturaAdmin() {
+async function elaborarFacturaAdmin(boton) {
   if (!apiConectada) {
     toast('El modo de demostración es de solo lectura; no se pueden elaborar facturas.');
     return;
   }
+  if (operacionFacturaEnCurso) {
+    toast('Ya hay una operación de facturación en curso. Espera a que termine.');
+    return;
+  }
   const pedidoId = document.getElementById('adm-fact-pedido').value;
-  if (!pedidoId) { toast('No hay pedidos disponibles.'); return; }
+  if (!pedidoId) { toast('No hay pedidos confirmados o entregados pendientes de facturar.'); return; }
   const pedido = DB.pedidos.find(p => p.id === pedidoId);
   if (!pedido) return;
   if (pedido.facturado) { toast('Ese pedido ya fue facturado.'); return; }
+  if (!['CONFIRMADO', 'ENTREGADO'].includes(String(pedido.estado || '').toUpperCase())) {
+    toast('Solo se pueden facturar pedidos confirmados o entregados.');
+    return;
+  }
   const datos = datosFacturaFormulario('adm', pedido);
 
+  operacionFacturaEnCurso = true;
+  if (boton) boton.disabled = true;
   try {
     const resultado = await solicitarAPI('facturas', datos, 'POST');
     DB.facturas.push(resultado.factura);
@@ -3903,6 +3958,9 @@ async function elaborarFacturaAdmin() {
     await consultarFacturaAdmin();
   } catch (error) {
     toast(error.message);
+  } finally {
+    operacionFacturaEnCurso = false;
+    if (boton) boton.disabled = false;
   }
 }
 
@@ -3931,7 +3989,7 @@ function renderTablaFacturas(facturas = DB.facturas, mensajeVacio = 'No hay fact
         <td>$${Number(f.subtotal || 0).toLocaleString('es-MX')}</td>
         <td>$${Number(f.iva || 0).toLocaleString('es-MX')}</td>
         <td>$${Number(f.total || 0).toLocaleString('es-MX')}</td>
-        <td><span class="pill ${String(f.estado || '').toUpperCase() === 'CANCELADA' ? 'pill-red' : (f.esMuestra ? 'pill-warn' : 'pill-ok')}">${f.esMuestra ? `Muestra${String(f.estado || '').toUpperCase() === 'CANCELADA' ? ' · Cancelada' : ''}` : escaparHTML(f.estado)}</span></td>
+        <td><span class="pill ${String(f.estado || '').toUpperCase() === 'CANCELADA' ? 'pill-red' : (f.esMuestra ? 'pill-warn' : 'pill-ok')}">${f.esMuestra ? `Muestra${String(f.estado || '').toUpperCase() === 'CANCELADA' ? ' · Cancelada' : ''}` : escaparHTML(f.estado)}</span>${String(f.estado || '').toUpperCase() === 'CANCELADA' && f.fechaCancelacion ? `<br><small class="muted">${escaparHTML(f.fechaCancelacion)}</small>` : ''}</td>
         <td>
           <div class="table-actions">
             <button class="btn btn-primary btn-sm" type="button" onclick="descargarFactura('${escaparHTML(f.id)}')">Descargar PDF</button>
@@ -3947,6 +4005,10 @@ async function cancelarFacturaAdmin(id, boton) {
     toast('El modo de demostración es de solo lectura; no se pueden cancelar facturas.');
     return;
   }
+  if (operacionFacturaEnCurso) {
+    toast('Ya hay una operación de facturación en curso. Espera a que termine.');
+    return;
+  }
   const factura = DB.facturas.find(f => f.id === id);
   if (!factura) { toast('No se encontró la factura seleccionada.'); return; }
   if (String(factura.estado || '').toUpperCase() === 'CANCELADA') {
@@ -3955,6 +4017,7 @@ async function cancelarFacturaAdmin(id, boton) {
   }
   if (!window.confirm(`¿Cancelar la factura ${id}? Se conservará en el historial y el pedido podrá facturarse nuevamente.`)) return;
 
+  operacionFacturaEnCurso = true;
   if (boton) boton.disabled = true;
   try {
     const resultado = await solicitarAPI('facturas', {id}, 'PATCH');
@@ -3980,8 +4043,10 @@ async function cancelarFacturaAdmin(id, boton) {
     renderTablaFacturas(encontradas);
     toast(`Factura ${id} cancelada y conservada en el historial.`);
   } catch (error) {
-    if (boton) boton.disabled = false;
     toast(error.message);
+  } finally {
+    operacionFacturaEnCurso = false;
+    if (boton) boton.disabled = false;
   }
 }
 
@@ -4148,11 +4213,14 @@ function refrescarTodo() {
   poblarSelectOpciones(document.getElementById('cli-metodo-pago'), DB.metodosPago);
 
   // Selects cliente
-  const pedidosPendientes = DB.pedidos.filter(p => !p.facturado && String(p.estado || '').toUpperCase() !== 'CANCELADO');
+  const estadosFacturables = ['CONFIRMADO', 'ENTREGADO'];
+  const pedidosPendientes = DB.pedidos.filter(p =>
+    !p.facturado && estadosFacturables.includes(String(p.estado || '').toUpperCase())
+  );
   const selectorPedidoCliente = document.getElementById('cli-pedido-facturar');
   if (selectorPedidoCliente) selectorPedidoCliente.innerHTML = pedidosPendientes.length
-    ? pedidosPendientes.map(p => `<option value="${escaparHTML(p.id)}">${escaparHTML(p.id)} — ${escaparHTML(p.cliente)} ($${p.total.toLocaleString()})</option>`).join('')
-    : `<option value="">(No hay pedidos pendientes)</option>`;
+    ? pedidosPendientes.map(p => `<option value="${escaparHTML(p.id)}">${escaparHTML(p.id)} — ${escaparHTML(p.cliente)} ($${Number(p.total || 0).toLocaleString('es-MX')})</option>`).join('')
+    : `<option value="">(No hay pedidos confirmados o entregados pendientes de facturar)</option>`;
 
   // Selects admin
   const selectorProveedorOC = document.getElementById('adm-oc-proveedor');
@@ -4168,11 +4236,15 @@ function refrescarTodo() {
   if (selectorProveedorProducto) selectorProveedorProducto.innerHTML = DB.proveedores.map(pr =>
     `<option value="${escaparHTML(pr.id)}">${escaparHTML(pr.nombre)}</option>`
   ).join('');
-  const pedidosFacturablesAdmin = DB.pedidos.filter(p => String(p.estado || '').toUpperCase() !== 'CANCELADO');
+  const pedidosFacturablesAdmin = DB.pedidos.filter(p =>
+    !p.facturado && estadosFacturables.includes(String(p.estado || '').toUpperCase())
+  );
   const selectorPedidoAdmin = document.getElementById('adm-fact-pedido');
   if (selectorPedidoAdmin) selectorPedidoAdmin.innerHTML = pedidosFacturablesAdmin.length
-    ? pedidosFacturablesAdmin.map(p => `<option value="${escaparHTML(p.id)}">${escaparHTML(p.id)} — ${escaparHTML(p.cliente)} (${p.facturado ? 'Facturado' : 'Pendiente'})</option>`).join('')
-    : `<option value="">(Sin pedidos disponibles)</option>`;
+    ? pedidosFacturablesAdmin.map(p => `<option value="${escaparHTML(p.id)}">${escaparHTML(p.id)} — ${escaparHTML(p.cliente)} · ${escaparHTML(String(p.estado || ''))} ($${Number(p.total || 0).toLocaleString('es-MX')})</option>`).join('')
+    : `<option value="">(No hay pedidos confirmados o entregados pendientes de facturar)</option>`;
+  sincronizarFormaPagoFactura('cli', selectorPedidoCliente?.value || '');
+  sincronizarFormaPagoFactura('adm', selectorPedidoAdmin?.value || '');
 
   renderTablaPedidos();
 

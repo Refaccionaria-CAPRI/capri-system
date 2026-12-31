@@ -298,7 +298,7 @@ function resolverProveedorProducto(PDO $pdo, mixed $valor): ?int
     return $stmt->fetchColumn() ? $proveedorId : null;
 }
 
-// Descuenta el stock del pedido una sola vez, al confirmarlo o facturarlo.
+// Descuenta el stock del pedido una sola vez, al confirmarlo el administrador.
 function descontarStockPedido(PDO $pdo, int $pedidoId): void
 {
     $lock = $pdo->prepare('SELECT STOCK_DESCONTADO FROM PEDIDOS WHERE ID_PEDIDO = ? LIMIT 1 FOR UPDATE');
@@ -318,7 +318,7 @@ function descontarStockPedido(PDO $pdo, int $pedidoId): void
         $fila = $producto->fetch();
         if (!$fila) throw new DomainException('El producto ' . $productoId . ' del pedido ya no existe.');
         if ((int)$fila['STOCK'] < $cantidad) {
-            throw new DomainException('Stock insuficiente para ' . $fila['NOMBRE_PRODUCTO'] . ' (' . $productoId . ') al confirmar o facturar el pedido.');
+            throw new DomainException('Stock insuficiente para ' . $fila['NOMBRE_PRODUCTO'] . ' (' . $productoId . ') al confirmar el pedido.');
         }
         $actualizar->execute([$cantidad, $productoId]);
     }
@@ -1153,8 +1153,54 @@ function mapFactura(array $f): array
         'iva' => (float)($f['IVA'] ?? 0),
         'total' => (float)($f['TOTAL'] ?? 0),
         'estado' => $f['ESTADO_FACTURA'] ?? 'PENDIENTE',
+        'fechaCancelacion' => !empty($f['FECHA_CANCELACION']) ? date('Y-m-d H:i', strtotime((string)$f['FECHA_CANCELACION'])) : '',
         'cliente' => $f['NOMBRE_CLIENTE'] ?? '',
     ];
+}
+
+function textoEscalar(mixed $valor): string
+{
+    return is_scalar($valor) ? trim((string)$valor) : '';
+}
+
+// Extrae el código SAT de un valor como "601 - General..." o lo deja listo para validar.
+function normalizarCodigoSat(mixed $valor, string $patron): string
+{
+    $texto = strtoupper(textoEscalar($valor));
+    if ($texto !== '' && preg_match($patron, $texto, $m)) return $m[1];
+    return $texto;
+}
+
+function regimenesFiscalesValidos(): array
+{
+    return ['601','603','605','606','607','608','610','611','612','614','615','616','617','618','619','620','621','622','623','624','625','626','628','629','630'];
+}
+
+function usosCfdiValidos(): array
+{
+    return ['G01','G02','G03','I01','I02','I03','I04','I05','I06','I07','I08','D01','D02','D03','D04','D05','D06','D07','D08','D09','D10','C01','S01','CP01','CN01'];
+}
+
+function formasPagoSatValidas(): array
+{
+    return ['01','02','03','04','05','06','08','12','13','14','15','17','23','24','25','26','27','28','29','30','31','99'];
+}
+
+// Devuelve el código SAT de forma de pago que corresponde al método registrado del pedido.
+function formaPagoDesdeMetodoPago(?string $metodo): ?string
+{
+    $clave = function_exists('mb_strtolower') ? mb_strtolower(trim((string)$metodo), 'UTF-8') : strtolower(trim((string)$metodo));
+    $clave = strtr($clave, ['á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u', 'ü' => 'u']);
+    $mapa = [
+        'tarjeta de credito' => '04',
+        'tarjeta de credito o debito' => '04',
+        'tarjeta de debito' => '28',
+        'pago en establecimientos autorizados' => '01',
+        'pago en oxxo o tiendas de servicio' => '01',
+        'efectivo contra entrega' => '01',
+        'transferencia bancaria' => '03',
+    ];
+    return $mapa[$clave] ?? null;
 }
 
 function agregarConceptosFacturas(PDO $pdo, array $facturas): array
@@ -2526,7 +2572,7 @@ try {
             $createOrder = $pdo->prepare("INSERT INTO PEDIDOS (ID_CLIENTE, ID_METODO_PAGO, ESTADO_PEDIDO, STOCK_DESCONTADO, DIRECCION_ENVIO, FECHA_ENTREGA, OBSERVACIONES) VALUES (?, ?, 'PENDIENTE', 0, ?, ?, ?)");
             $createOrder->execute([$clientId, (int)$paymentMethodId, $address ?: null, $fechaEntrega ?: null, $obs ?: null]);
             $orderId = (int)$pdo->lastInsertId();
-            // El stock solo se valida aquí; se descuenta al confirmar o facturar el pedido.
+            // El stock solo se valida aquí; se descuenta al confirmar el pedido o al acreditarse un pago en línea.
             $getProduct = $pdo->prepare('SELECT NOMBRE_PRODUCTO, PRECIO_VENTA, STOCK FROM PRODUCTO WHERE ID_PRODUCTO = ? AND DISPONIBLE = 1 FOR UPDATE');
             $createDetail = $pdo->prepare('INSERT INTO DETALLE_PEDIDO (ID_PEDIDO, ID_PRODUCTO, CANTIDAD, PRECIO_UNITARIO) VALUES (?, ?, ?, ?)');
             $subtotal = 0.0;
@@ -3044,7 +3090,7 @@ try {
             }
             $where[] = '(' . implode(' OR ', $busqueda) . ')';
         }
-        $sql = "SELECT f.ID_FACTURA, f.FOLIO, f.ID_PEDIDO, f.FECHA_HORA_FACTURA, f.USO_CFDI, f.FORMA_PAGO, f.METODO_PAGO, f.CORREO_ENVIO, f.ESTADO_FACTURA,
+        $sql = "SELECT f.ID_FACTURA, f.FOLIO, f.ID_PEDIDO, f.FECHA_HORA_FACTURA, f.USO_CFDI, f.FORMA_PAGO, f.METODO_PAGO, f.CORREO_ENVIO, f.ESTADO_FACTURA, f.FECHA_CANCELACION,
                 df.RFC, df.RAZON_SOCIAL, df.REGIMEN_FISCAL, df.CP,
                 c.NOMBRE_CLIENTE, vt.SUBTOTAL, vt.IVA, vt.TOTAL
          FROM FACTURA f
@@ -3063,32 +3109,38 @@ try {
     if ($method === 'POST' && $route === 'facturas') {
         $user = usuarioAutenticadoRequerido($pdo);
         $input = obtenerJson();
-        $pedidoFolio = trim((string)($input['pedidoId'] ?? ''));
+        $pedidoFolio = textoEscalar($input['pedidoId'] ?? '');
         $pedidoId = idDesdeFolio($pedidoFolio, 'PED-');
         if (!$pedidoId) responder(422, ['error' => 'Pedido no válido para facturar.']);
-        $rfc = strtoupper(trim((string)($input['rfc'] ?? '')));
-        $razon = trim((string)($input['razon'] ?? $input['razonSocial'] ?? ''));
-        $regimen = trim((string)($input['regimen'] ?? ''));
-        $cp = trim((string)($input['cp'] ?? ''));
-        $uso = trim((string)($input['uso'] ?? $input['usoCfdi'] ?? ''));
-        $formaPago = trim((string)($input['formaPago'] ?? ''));
-        $metodoPago = trim((string)($input['metodoPago'] ?? 'PUE'));
-        $correo = trim((string)($input['correo'] ?? $input['correoEnvio'] ?? ''));
-        // normalizar valores tipo "601 - ..." / "03 - ..." / "PUE - ..."
-        if (preg_match('/^(\d{3})/', $regimen, $m)) $regimen = $m[1];
-        if (preg_match('/^([A-Z0-9]{2,3})\s*-/', $formaPago, $m)) $formaPago = $m[1];
-        if (preg_match('/^(PUE|PPD)/i', $metodoPago, $m)) $metodoPago = strtoupper($m[1]);
-        if (preg_match('/^([A-Z0-9]{3,4})\s*-/', $uso, $m)) $uso = $m[1];
+
+        $rfc = strtoupper(textoEscalar($input['rfc'] ?? ''));
+        $razon = textoEscalar($input['razon'] ?? $input['razonSocial'] ?? '');
+        $regimen = normalizarCodigoSat($input['regimen'] ?? '', '/^(\d{3})(?:\s*-\s*.*)?$/u');
+        $cp = textoEscalar($input['cp'] ?? '');
+        $uso = normalizarCodigoSat($input['uso'] ?? $input['usoCfdi'] ?? '', '/^([A-Z0-9]{2,4})(?:\s*-\s*.*)?$/u');
+        $formaPago = normalizarCodigoSat($input['formaPago'] ?? '', '/^(\d{2})(?:\s*-\s*.*)?$/u');
+        $metodoPagoRaw = textoEscalar($input['metodoPago'] ?? '');
+        $metodoPago = normalizarCodigoSat($metodoPagoRaw !== '' ? $metodoPagoRaw : 'PUE', '/^(PUE|PPD)(?:\s*-\s*.*)?$/i');
+        $correo = strtolower(textoEscalar($input['correo'] ?? $input['correoEnvio'] ?? ''));
+
         if ($rfc === '' || $razon === '' || $regimen === '' || $cp === '' || $uso === '' || $formaPago === '') {
             responder(422, ['error' => 'Completa los datos fiscales requeridos.']);
         }
-        if (!preg_match('/^[A-ZÑ&0-9]{12,13}$/', $rfc)) responder(422, ['error' => 'RFC no válido.']);
-        if (!preg_match('/^\d{5}$/', $cp)) responder(422, ['error' => 'Código postal fiscal no válido.']);
+        if (!preg_match('/^[A-ZÑ&]{3,4}[0-9]{6}[A-Z0-9]{3}$/u', $rfc)) responder(422, ['error' => 'RFC no válido.']);
+        if (longitudTexto($razon) > 150) responder(422, ['error' => 'La razón social no puede exceder 150 caracteres.']);
+        if (!in_array($regimen, regimenesFiscalesValidos(), true)) responder(422, ['error' => 'El régimen fiscal no es válido.']);
+        if (!preg_match('/^[0-9]{5}$/', $cp)) responder(422, ['error' => 'Código postal fiscal no válido.']);
+        if (!in_array($uso, usosCfdiValidos(), true)) responder(422, ['error' => 'El uso de CFDI no es válido.']);
+        if (!in_array($formaPago, formasPagoSatValidas(), true)) responder(422, ['error' => 'La forma de pago no es válida.']);
+        if (!in_array($metodoPago, ['PUE', 'PPD'], true)) responder(422, ['error' => 'El método de pago debe ser PUE o PPD.']);
+        if ($correo !== '' && (!filter_var($correo, FILTER_VALIDATE_EMAIL) || longitudTexto($correo) > 100)) {
+            responder(422, ['error' => 'Escribe un correo de envío válido.']);
+        }
 
         $pdo->beginTransaction();
         try {
             // Bloquea el pedido para serializar la emisión y cancelación de facturas del mismo pedido.
-            $lockPedido = $pdo->prepare('SELECT ID_PEDIDO, STOCK_DESCONTADO FROM PEDIDOS WHERE ID_PEDIDO = ? LIMIT 1 FOR UPDATE');
+            $lockPedido = $pdo->prepare('SELECT ID_PEDIDO, ESTADO_PEDIDO FROM PEDIDOS WHERE ID_PEDIDO = ? LIMIT 1 FOR UPDATE');
             $lockPedido->execute([$pedidoId]);
             $pedidoBloqueado = $lockPedido->fetch();
             if (!$pedidoBloqueado) { $pdo->rollBack(); responder(404, ['error' => 'El pedido no existe.']); }
@@ -3100,40 +3152,53 @@ try {
                     $pdo->rollBack(); responder(403, ['error' => 'No puedes facturar este pedido.']);
                 }
             }
-            if (strtoupper((string)($pedido['ESTADO_PEDIDO'] ?? '')) === 'CANCELADO') {
+            $estadoPedido = strtoupper((string)($pedidoBloqueado['ESTADO_PEDIDO'] ?? ''));
+            if ($estadoPedido === 'CANCELADO') {
                 $pdo->rollBack(); responder(409, ['error' => 'No se puede facturar un pedido cancelado.']);
             }
             $exists = $pdo->prepare("SELECT ID_FACTURA FROM FACTURA WHERE ID_PEDIDO = ? AND ESTADO_FACTURA <> 'CANCELADA' LIMIT 1 FOR UPDATE");
             $exists->execute([$pedidoId]);
             if ($exists->fetch()) { $pdo->rollBack(); responder(409, ['error' => 'Ese pedido ya fue facturado.']); }
-
-            // Un pedido pendiente puede facturarse directamente; ahí se descuenta su stock una sola vez.
-            if ((int)$pedidoBloqueado['STOCK_DESCONTADO'] === 0) {
-                descontarStockPedido($pdo, $pedidoId);
+            if (!in_array($estadoPedido, ['CONFIRMADO', 'ENTREGADO'], true)) {
+                $pdo->rollBack();
+                responder(409, ['error' => 'Solo se pueden facturar pedidos confirmados o entregados. Confirma el pedido antes de facturar.']);
+            }
+            if ($correo === '') {
+                $correo = strtolower(trim((string)($pedido['CORREO_CLIENTE'] ?? '')));
+            }
+            if ($correo === '' || !filter_var($correo, FILTER_VALIDATE_EMAIL) || longitudTexto($correo) > 100) {
+                $pdo->rollBack();
+                responder(422, ['error' => 'Escribe un correo de envío válido.']);
+            }
+            if (($user['ROL'] ?? '') !== 'ADMIN') {
+                $formaPagoEsperada = formaPagoDesdeMetodoPago($pedido['METODO'] ?? null);
+                if ($formaPagoEsperada !== null && $formaPago !== $formaPagoEsperada) {
+                    $pdo->rollBack();
+                    responder(422, ['error' => 'La forma de pago debe ser ' . $formaPagoEsperada . ' según el método de pago del pedido.']);
+                }
             }
 
-            $dfStmt = $pdo->prepare('SELECT ID_DATOS_FISCALES FROM DATOS_FISCALES WHERE RFC = ? AND RAZON_SOCIAL = ? AND REGIMEN_FISCAL = ? AND CP = ? LIMIT 1');
+            // La factura no altera inventario: el stock solo se descuenta al confirmar el pedido.
+            $dfStmt = $pdo->prepare('SELECT ID_DATOS_FISCALES FROM DATOS_FISCALES WHERE RFC = ? AND RAZON_SOCIAL = ? AND REGIMEN_FISCAL = ? AND CP = ? ORDER BY ID_DATOS_FISCALES LIMIT 1');
             $dfStmt->execute([$rfc, $razon, $regimen, $cp]);
             $dfId = $dfStmt->fetchColumn();
             if (!$dfId) {
                 $insDf = $pdo->prepare('INSERT INTO DATOS_FISCALES (RFC, RAZON_SOCIAL, REGIMEN_FISCAL, CP, CORREO_FISCAL) VALUES (?, ?, ?, ?, ?)');
-                $insDf->execute([$rfc, $razon, $regimen, $cp, $correo ?: null]);
+                $insDf->execute([$rfc, $razon, $regimen, $cp, $correo]);
                 $dfId = (int)$pdo->lastInsertId();
-            } else {
-                $pdo->prepare('UPDATE DATOS_FISCALES SET CORREO_FISCAL = COALESCE(?, CORREO_FISCAL) WHERE ID_DATOS_FISCALES = ?')->execute([$correo ?: null, $dfId]);
             }
 
-            $ins = $pdo->prepare('INSERT INTO FACTURA (FOLIO, ID_PEDIDO, ID_DATOS_FISCALES, USO_CFDI, FORMA_PAGO, METODO_PAGO, CORREO_ENVIO, ESTADO_FACTURA) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+            $ins = $pdo->prepare('INSERT INTO FACTURA (FOLIO, ID_PEDIDO, ID_DATOS_FISCALES, ID_USUARIO_REGISTRO, USO_CFDI, FORMA_PAGO, METODO_PAGO, CORREO_ENVIO, ESTADO_FACTURA) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
             // folio provisional único basado en pedido; se actualiza tras obtener ID
             $tmpFolio = 'TMP-' . $pedidoId . '-' . bin2hex(random_bytes(3));
-            $ins->execute([$tmpFolio, $pedidoId, (int)$dfId, $uso, $formaPago, in_array($metodoPago, ['PUE','PPD'], true) ? $metodoPago : 'PUE', $correo ?: null, 'TIMBRADA']);
+            $ins->execute([$tmpFolio, $pedidoId, (int)$dfId, (int)$user['ID_USUARIO'], $uso, $formaPago, $metodoPago, $correo, 'TIMBRADA']);
             $facturaId = (int)$pdo->lastInsertId();
             $finalFolio = folioFactura($facturaId);
             $pdo->prepare('UPDATE FACTURA SET FOLIO = ? WHERE ID_FACTURA = ?')->execute([$finalFolio, $facturaId]);
             $pdo->prepare("UPDATE PEDIDOS SET ESTADO_PEDIDO = CASE WHEN ESTADO_PEDIDO = 'ENTREGADO' THEN 'ENTREGADO' ELSE 'FACTURADO' END WHERE ID_PEDIDO = ?")->execute([$pedidoId]);
 
             $stmt = $pdo->prepare(
-                "SELECT f.ID_FACTURA, f.FOLIO, f.ID_PEDIDO, f.FECHA_HORA_FACTURA, f.USO_CFDI, f.FORMA_PAGO, f.METODO_PAGO, f.CORREO_ENVIO, f.ESTADO_FACTURA,
+                "SELECT f.ID_FACTURA, f.FOLIO, f.ID_PEDIDO, f.FECHA_HORA_FACTURA, f.USO_CFDI, f.FORMA_PAGO, f.METODO_PAGO, f.CORREO_ENVIO, f.ESTADO_FACTURA, f.FECHA_CANCELACION,
                         df.RFC, df.RAZON_SOCIAL, df.REGIMEN_FISCAL, df.CP,
                         c.NOMBRE_CLIENTE, vt.SUBTOTAL, vt.IVA, vt.TOTAL
                  FROM FACTURA f
@@ -3149,10 +3214,8 @@ try {
             $pdo->commit();
         } catch (Throwable $e) {
             if ($pdo->inTransaction()) $pdo->rollBack();
-            if ($e instanceof DomainException) {
-                responder(409, ['error' => $e->getMessage()]);
-            }
-            if ($e instanceof PDOException && str_contains($e->getMessage(), '1062')) {
+            if ($e instanceof PDOException && (int)($e->errorInfo[1] ?? 0) === 1062
+                && str_contains(strtolower($e->getMessage()), 'uk_factura_pedido_activa')) {
                 responder(409, ['error' => 'Ese pedido ya fue facturado.']);
             }
             throw $e;
@@ -3161,7 +3224,7 @@ try {
     }
 
     if ($method === 'PATCH' && $route === 'facturas') {
-        usuarioAdminRequerido($pdo);
+        $admin = usuarioAdminRequerido($pdo);
         $input = obtenerJson();
         $folio = trim((string)($input['id'] ?? $_GET['id'] ?? ''));
         $facturaId = idDesdeFolio($folio, 'FAC-');
@@ -3181,7 +3244,8 @@ try {
             $factura = $stmt->fetch();
             if (!$factura) { $pdo->rollBack(); responder(404, ['error' => 'La factura no existe.']); }
             if (strtoupper((string)$factura['ESTADO_FACTURA']) !== 'CANCELADA') {
-                $pdo->prepare("UPDATE FACTURA SET ESTADO_FACTURA = 'CANCELADA' WHERE ID_FACTURA = ?")->execute([$facturaId]);
+                $pdo->prepare("UPDATE FACTURA SET ESTADO_FACTURA = 'CANCELADA', FECHA_CANCELACION = NOW(), ID_USUARIO_CANCELACION = ? WHERE ID_FACTURA = ? AND ESTADO_FACTURA <> 'CANCELADA'")
+                    ->execute([(int)$admin['ID_USUARIO'], $facturaId]);
             }
             // Si ya no existe una factura activa, el pedido vuelve a quedar disponible para facturar.
             $pdo->prepare(

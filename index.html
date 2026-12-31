@@ -473,8 +473,8 @@
       <div class="window-panel" style="max-width:720px;">
         <h3>Datos Fiscales para Facturación</h3>
         <div class="form-group">
-          <label>Pedido pendiente de facturar</label>
-          <select id="cli-pedido-facturar"></select>
+          <label>Pedido confirmado o entregado por facturar</label>
+          <select id="cli-pedido-facturar" onchange="sincronizarFormaPagoFactura('cli', this.value)"></select>
         </div>
         <div class="grid-2">
           <div class="form-group">
@@ -513,17 +513,19 @@
           <div class="form-group">
             <label>Forma de Pago</label>
             <select id="cli-fact-forma">
-              <option>03 - Transferencia electrónica de fondos</option>
-              <option>04 - Tarjeta de crédito</option>
-              <option>01 - Efectivo</option>
+              <option value="03">03 - Transferencia electrónica de fondos</option>
+              <option value="04">04 - Tarjeta de crédito</option>
+              <option value="01">01 - Efectivo</option>
+              <option value="28">28 - Tarjeta de débito</option>
             </select>
+            <small class="muted">Se asigna según el método de pago del pedido.</small>
           </div>
         </div>
         <div class="form-group">
           <label>Correo de envío de factura</label>
           <input type="email" id="cli-fact-correo" placeholder="correo@ejemplo.com" maxlength="100">
         </div>
-        <button class="btn btn-primary" onclick="elaborarFacturaCliente()">Elaborar Factura</button>
+        <button class="btn btn-primary" onclick="elaborarFacturaCliente(this)">Elaborar Factura</button>
         <div id="cli-factura-creada" class="invoice-created-result hidden" aria-live="polite"></div>
       </div>
     </section>
