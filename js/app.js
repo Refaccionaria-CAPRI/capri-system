@@ -794,7 +794,7 @@ function irDashboard() {
   toggleAccountPanel(false);
   if (!adminAutenticado) { mostrarLogin(); return; }
   if (document.getElementById('vista-admin')) return;
-  window.location.href = 'dashboard.html';
+  window.location.href = 'dashboard.php';
 }
 
 function seleccionarHerramienta(winId) {
@@ -802,7 +802,7 @@ function seleccionarHerramienta(winId) {
   if (winId.startsWith('adm-')) {
     if (!adminAutenticado) { mostrarLogin(); return; }
     if (!document.getElementById('vista-admin')) {
-      window.location.href = `dashboard.html?seccion=${encodeURIComponent(winId)}`;
+      window.location.href = `dashboard.php?seccion=${encodeURIComponent(winId)}`;
       return;
     }
     document.getElementById('vista-cliente').classList.add('hidden');
@@ -2198,7 +2198,7 @@ async function verificarAccesoAdmin() {
   adminAutenticado = true;
   cerrarLogin();
   actualizarPanelCuenta();
-  window.location.href = 'dashboard.html';
+  window.location.href = 'dashboard.php';
 }
 
 async function cerrarSesionAdmin() {
@@ -2854,31 +2854,6 @@ function limpiarPagoPendiente() {
   try { sessionStorage.removeItem(CLAVE_PAGO_PENDIENTE); } catch (_) { /* Sin almacenamiento. */ }
 }
 
-async function iniciarPrecheckoutStripe(datos, boton) {
-  if (operacionPagoEnCurso) throw new Error('Ya hay un pago en curso. Espera a que termine.');
-  operacionPagoEnCurso = true;
-  const textoOriginal = boton?.textContent || '';
-  if (boton) { boton.disabled = true; boton.textContent = 'Conectando con Stripe...'; }
-  try {
-    const respuesta = await solicitarAPI('pagos/stripe/precheckout', datos, 'POST');
-    if (typeof respuesta?.url !== 'string' || !/^https:\/\//i.test(respuesta.url)
-      || typeof respuesta?.sessionId !== 'string') {
-      throw new Error('La API no devolvió una sesión de pago válida.');
-    }
-    guardarPagoPendiente({
-      pedido: '',
-      correo: datos.correo,
-      compra: datos,
-      sessionId: respuesta.sessionId,
-      fecha: Date.now()
-    });
-    window.location.assign(respuesta.url);
-  } finally {
-    operacionPagoEnCurso = false;
-    if (boton) { boton.disabled = false; boton.textContent = textoOriginal; }
-  }
-}
-
 async function iniciarCheckoutStripe(pedidoId, correo, boton) {
   if (operacionPagoEnCurso) throw new Error('Ya hay un pago en curso. Espera a que termine.');
   operacionPagoEnCurso = true;
@@ -3142,26 +3117,10 @@ async function procesarRetornoPago(parametros) {
     renderErrorConsultaPago('El enlace de retorno no incluye una sesión de pago válida de Stripe.', false);
     return;
   }
-  if (pendiente?.compra && (!pendiente.sessionId || pendiente.sessionId === sesionId)) {
-    mostrarPanelRetornoPago(`
-      <div class="payment-return-icon payment-return-info" aria-hidden="true">…</div>
-      <h2>Confirmando el pago y generando el pedido...</h2>
-      <p>Stripe está verificando el cobro antes de registrar la compra.</p>`);
-    try {
-      const compra = { ...pendiente.compra, sesionPago: sesionId };
-      const pedido = await registrarPedidoMariaDB(compra);
-      carrito = [];
-      actualizarCarritoUI();
-      ultimoCorreoPedido = compra.correo;
-      limpiarPagoPendiente();
-      renderConfirmacionPedido(pedido);
-      toast(`Pago confirmado. Pedido ${pedido.id} generado.`);
-      document.getElementById('pago-retorno')?.classList.add('hidden');
-      return;
-    } catch (error) {
-      renderErrorConsultaPago(error.message, false);
-      return;
-    }
+  if (pendiente?.compra) {
+    limpiarPagoPendiente();
+    renderErrorConsultaPago('Este pago se inició con un flujo anterior y no tiene un pedido asociado en Capri. Si completaste el pago, no vuelvas a pagar; contacta a Capri para verificarlo.', false);
+    return;
   }
   mostrarPanelRetornoPago(`
     <div class="payment-return-icon payment-return-info" aria-hidden="true">…</div>
@@ -3226,7 +3185,16 @@ async function registrarPedidoCliente(boton) {
   }
   try {
     if (pagoEnLinea) {
-      await iniciarPrecheckoutStripe(datos, boton);
+      const pedido = await registrarPedidoMariaDB(datos);
+      carrito = [];
+      actualizarCarritoUI();
+      ultimoCorreoPedido = datos.correo;
+      renderConfirmacionPedido(pedido);
+      try {
+        await iniciarCheckoutStripe(pedido.id, datos.correo, boton);
+      } catch (error) {
+        renderConfirmacionPedido(pedido, `El pedido se registró, pero no se pudo iniciar el pago: ${error.message}`);
+      }
       return;
     }
     const pedido = await registrarPedidoMariaDB(datos);

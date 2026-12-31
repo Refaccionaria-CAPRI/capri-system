@@ -16,17 +16,16 @@ return [
     // Pagos en línea con Stripe Checkout (opcional). Deja las llaves vacías para deshabilitarlos.
     // El webhook debe apuntar a: https://tu-dominio/api/index.php?ruta=stripe-webhook
     'stripe' => [
+        'modo' => 'prueba', // Usa 'produccion' solo al publicar y con llaves sk_live_/rk_live_.
         'secret_key' => '',
         'webhook_secret' => '',
         'moneda' => 'mxn',
         'expiracion_minutos' => 30,
         // Vigencia de la referencia OXXO en días (1 a 7). Solo aplica con moneda mxn.
         'oxxo_expira_dias' => 3,
-        // URL pública del sitio sin diagonal final. Ejemplo: https://capri.mx
-        // Si queda vacía se deduce del dominio de la solicitud.
+        // URL canónica sin diagonal final. HTTPS es obligatorio salvo localhost en modo prueba.
         'url_base' => '',
-        // Solo para pruebas automatizadas contra un servidor simulado de Stripe.
-        // En producción no lo definas: se usa https://api.stripe.com.
+        // Solo para pruebas automatizadas contra un mock en localhost.
         // 'api_base' => 'http://127.0.0.1:8091',
     ],
     // CAPTCHA de Google reCAPTCHA v2 (checkbox). Nunca publiques la clave secreta.
@@ -54,8 +53,7 @@ return [
         'remitente' => 'no-reply@capri.mx',
         'remitente_nombre' => 'Capri',
         'responder_a' => '',
-        // URL pública del sitio sin diagonal final. Si queda vacía se usa stripe.url_base
-        // o se deduce del dominio de la solicitud.
+        // URL canónica para enlaces de correo; HTTPS salvo localhost durante pruebas.
         'url_base' => '',
         // Archivo donde se registran los correos cuando 'habilitado' es false.
         // Si queda vacío se usa el directorio temporal del sistema.
