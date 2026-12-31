@@ -1,0 +1,109 @@
+-- Capri: base CFDI 4.0 sin timbrado real.
+-- Agrega claves SAT por producto y campos de seguimiento fiscal en FACTURA.
+-- Ejecutar una sola vez sobre una base existente. Es idempotente.
+USE capri;
+
+SET @tiene_clave_prod_serv := (
+  SELECT COUNT(*) FROM information_schema.COLUMNS
+  WHERE TABLE_SCHEMA = DATABASE()
+    AND TABLE_NAME = 'PRODUCTO'
+    AND COLUMN_NAME = 'CLAVE_PROD_SERV'
+);
+SET @sql := IF(@tiene_clave_prod_serv = 0,
+  'ALTER TABLE PRODUCTO ADD COLUMN CLAVE_PROD_SERV VARCHAR(8) NOT NULL DEFAULT ''01010101'' AFTER UNIDAD_MEDIDA',
+  'DO 0');
+PREPARE stmt FROM @sql;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;
+
+SET @tiene_clave_unidad := (
+  SELECT COUNT(*) FROM information_schema.COLUMNS
+  WHERE TABLE_SCHEMA = DATABASE()
+    AND TABLE_NAME = 'PRODUCTO'
+    AND COLUMN_NAME = 'CLAVE_UNIDAD'
+);
+SET @sql := IF(@tiene_clave_unidad = 0,
+  'ALTER TABLE PRODUCTO ADD COLUMN CLAVE_UNIDAD VARCHAR(20) NOT NULL DEFAULT ''H87'' AFTER CLAVE_PROD_SERV',
+  'DO 0');
+PREPARE stmt FROM @sql;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;
+
+SET @tiene_estado_cfdi := (
+  SELECT COUNT(*) FROM information_schema.COLUMNS
+  WHERE TABLE_SCHEMA = DATABASE()
+    AND TABLE_NAME = 'FACTURA'
+    AND COLUMN_NAME = 'ESTADO_CFDI'
+);
+SET @sql := IF(@tiene_estado_cfdi = 0,
+  'ALTER TABLE FACTURA ADD COLUMN ESTADO_CFDI VARCHAR(20) NOT NULL DEFAULT ''NO_TIMBRADO'' AFTER ESTADO_FACTURA',
+  'DO 0');
+PREPARE stmt FROM @sql;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;
+
+SET @tiene_fecha_timbrado := (
+  SELECT COUNT(*) FROM information_schema.COLUMNS
+  WHERE TABLE_SCHEMA = DATABASE()
+    AND TABLE_NAME = 'FACTURA'
+    AND COLUMN_NAME = 'FECHA_TIMBRADO'
+);
+SET @sql := IF(@tiene_fecha_timbrado = 0,
+  'ALTER TABLE FACTURA ADD COLUMN FECHA_TIMBRADO DATETIME NULL AFTER UUID_FISCAL',
+  'DO 0');
+PREPARE stmt FROM @sql;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;
+
+SET @tiene_xml_cfdi := (
+  SELECT COUNT(*) FROM information_schema.COLUMNS
+  WHERE TABLE_SCHEMA = DATABASE()
+    AND TABLE_NAME = 'FACTURA'
+    AND COLUMN_NAME = 'XML_CFDI'
+);
+SET @sql := IF(@tiene_xml_cfdi = 0,
+  'ALTER TABLE FACTURA ADD COLUMN XML_CFDI LONGTEXT NULL AFTER FECHA_TIMBRADO',
+  'DO 0');
+PREPARE stmt FROM @sql;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;
+
+SET @tiene_pac_proveedor := (
+  SELECT COUNT(*) FROM information_schema.COLUMNS
+  WHERE TABLE_SCHEMA = DATABASE()
+    AND TABLE_NAME = 'FACTURA'
+    AND COLUMN_NAME = 'PAC_PROVEEDOR'
+);
+SET @sql := IF(@tiene_pac_proveedor = 0,
+  'ALTER TABLE FACTURA ADD COLUMN PAC_PROVEEDOR VARCHAR(40) NULL AFTER XML_CFDI',
+  'DO 0');
+PREPARE stmt FROM @sql;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;
+
+SET @tiene_mensaje_cfdi := (
+  SELECT COUNT(*) FROM information_schema.COLUMNS
+  WHERE TABLE_SCHEMA = DATABASE()
+    AND TABLE_NAME = 'FACTURA'
+    AND COLUMN_NAME = 'MENSAJE_CFDI'
+);
+SET @sql := IF(@tiene_mensaje_cfdi = 0,
+  'ALTER TABLE FACTURA ADD COLUMN MENSAJE_CFDI VARCHAR(255) NULL AFTER PAC_PROVEEDOR',
+  'DO 0');
+PREPARE stmt FROM @sql;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;
+
+SET @tiene_check_estado_cfdi := (
+  SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS
+  WHERE CONSTRAINT_SCHEMA = DATABASE()
+    AND TABLE_NAME = 'FACTURA'
+    AND CONSTRAINT_NAME = 'CHK_FACTURA_ESTADO_CFDI'
+    AND CONSTRAINT_TYPE = 'CHECK'
+);
+SET @sql := IF(@tiene_check_estado_cfdi = 0,
+  'ALTER TABLE FACTURA ADD CONSTRAINT CHK_FACTURA_ESTADO_CFDI CHECK (ESTADO_CFDI IN (''NO_TIMBRADO'',''TIMBRADO'',''ERROR'',''CANCELADO''))',
+  'DO 0');
+PREPARE stmt FROM @sql;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;

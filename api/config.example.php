@@ -38,6 +38,24 @@ return [
         // Agrega el dominio de producción y localhost cuando las claves estén registradas.
         'dominios' => ['localhost', '127.0.0.1'],
     ],
+    // Facturación CFDI 4.0 (base sin timbrado real).
+    // Completa los datos del emisor para poder generar el XML de las facturas.
+    // No hay PAC real ni CSD en esta etapa; pac solo admite el proveedor
+    // 'simulado' en modo 'prueba' para pruebas locales.
+    'facturacion' => [
+        'emisor' => [
+            'rfc' => '',
+            'nombre' => '',
+            'regimen_fiscal' => '',
+            'lugar_expedicion' => '',
+            'serie' => 'FAC',
+        ],
+        'pac' => [
+            'habilitado' => false,
+            'proveedor' => '', // 'simulado' solo para pruebas locales en modo prueba.
+            'modo' => 'prueba',
+        ],
+    ],
     // Correo transaccional (recuperación de contraseña y avisos de pedidos).
     // Con 'habilitado' en false los correos no se envían: se escriben en archivo_log
     // (útil en desarrollo). Para enviarlos, configura un servidor SMTP y activa habilitado.

@@ -259,6 +259,18 @@
           <label for="adm-prod-compatibilidades">Compatibilidades</label>
           <textarea id="adm-prod-compatibilidades" rows="2" maxlength="2000" placeholder="Una aplicación por línea: vehículo, año y motor"></textarea>
         </div>
+        <div class="grid-2">
+          <div class="form-group">
+            <label for="adm-prod-clave-prod-serv">Clave SAT producto/servicio</label>
+            <input type="text" id="adm-prod-clave-prod-serv" value="01010101" maxlength="8" pattern="[0-9]{8}" title="8 dígitos según el catálogo SAT" placeholder="01010101">
+            <small>8 dígitos del catálogo SAT (por omisión 01010101).</small>
+          </div>
+          <div class="form-group">
+            <label for="adm-prod-clave-unidad">Clave SAT de unidad</label>
+            <input type="text" id="adm-prod-clave-unidad" value="H87" maxlength="20" pattern="[A-Za-z0-9]{1,20}" title="Clave de unidad del catálogo SAT" placeholder="H87">
+            <small>Clave de unidad SAT, por ejemplo H87 (Pieza).</small>
+          </div>
+        </div>
         <div class="form-group product-image-upload">
           <label for="adm-prod-images">Fotos del producto</label>
           <input type="file" id="adm-prod-images" accept="image/jpeg,image/png,image/webp" multiple>
@@ -544,6 +556,16 @@
       <div class="form-group">
         <label for="editar-prod-compatibilidades">Compatibilidades</label>
         <textarea id="editar-prod-compatibilidades" name="compatibilidades" rows="3" maxlength="2000" placeholder="Una aplicación por línea: vehículo, año y motor"></textarea>
+      </div>
+      <div class="grid-2">
+        <div class="form-group">
+          <label for="editar-prod-clave-prod-serv">Clave SAT producto/servicio</label>
+          <input id="editar-prod-clave-prod-serv" name="claveProdServ" type="text" maxlength="8" pattern="[0-9]{8}" title="8 dígitos según el catálogo SAT" required>
+        </div>
+        <div class="form-group">
+          <label for="editar-prod-clave-unidad">Clave SAT de unidad</label>
+          <input id="editar-prod-clave-unidad" name="claveUnidad" type="text" maxlength="20" pattern="[A-Za-z0-9]{1,20}" title="Clave de unidad del catálogo SAT" required>
+        </div>
       </div>
       <div class="grid-2">
         <div class="form-group">

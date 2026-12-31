@@ -3269,12 +3269,37 @@ function conceptosFacturaDesdePedido(pedido) {
   }));
 }
 
+function estadoCfdiFactura(factura) {
+  const estado = String(factura.estado || '').toUpperCase();
+  const estadoCfdi = String(factura.estadoCfdi || (factura.uuidFiscal ? 'TIMBRADO' : 'NO_TIMBRADO')).toUpperCase();
+  if (estado === 'CANCELADA') {
+    return {
+      etiqueta: factura.uuidFiscal ? 'CFDI cancelado' : 'CFDI sin timbrar',
+      timbrado: false,
+      clase: 'pill-red'
+    };
+  }
+  if (estadoCfdi === 'TIMBRADO') {
+    const simulado = String(factura.pacProveedor || '').toLowerCase() === 'simulado';
+    return {
+      etiqueta: simulado ? 'Timbrado simulado local (sin validez fiscal)' : 'CFDI timbrado',
+      timbrado: true,
+      clase: simulado ? 'pill-warn' : 'pill-ok'
+    };
+  }
+  if (estadoCfdi === 'ERROR') {
+    return { etiqueta: 'Error de timbrado (borrador XML disponible)', timbrado: false, clase: 'pill-red' };
+  }
+  return { etiqueta: 'Sin timbrar (borrador XML disponible)', timbrado: false, clase: 'pill-warn' };
+}
+
 function renderTarjetaFactura(factura, esAdmin = false) {
   const estado = String(factura.estado || 'PENDIENTE').toUpperCase();
   const estadoClase = estado === 'CANCELADA' ? 'pill-red' : (factura.esMuestra ? 'pill-warn' : 'pill-ok');
   const etiquetaEstado = factura.esMuestra
     ? `Factura de muestra${estado === 'CANCELADA' ? ' · CANCELADA' : ''}`
     : estado;
+  const cfdi = estadoCfdiFactura(factura);
   return `
     <article class="invoice-result-card">
       <div class="invoice-result-heading">
@@ -3286,9 +3311,12 @@ function renderTarjetaFactura(factura, esAdmin = false) {
         ${estado === 'CANCELADA' && factura.fechaCancelacion ? `<div>Fecha de cancelación: ${escaparHTML(factura.fechaCancelacion)}</div>` : ''}
         <div>RFC: <strong>${escaparHTML(factura.rfc)}</strong> · Razón social: ${escaparHTML(factura.razon)}</div>
         <div>Subtotal: $${Number(factura.subtotal || 0).toLocaleString('es-MX')} · IVA: $${Number(factura.iva || 0).toLocaleString('es-MX')} · <strong>Total: $${Number(factura.total || 0).toLocaleString('es-MX')}</strong></div>
+        <div>CFDI: <span class="pill ${cfdi.clase}">${escaparHTML(cfdi.etiqueta)}</span>${factura.uuidFiscal ? ` · UUID: <strong>${escaparHTML(factura.uuidFiscal)}</strong>` : ''}</div>
+        ${factura.mensajeCfdi ? `<div>Estatus CFDI: ${escaparHTML(factura.mensajeCfdi)}</div>` : ''}
       </div>
       <div class="invoice-result-actions">
         <button class="btn btn-primary btn-sm" type="button" onclick="descargarFactura('${escaparHTML(factura.id)}')">Descargar factura (PDF)</button>
+        ${!factura.esMuestra && estado !== 'CANCELADA' ? `<button class="btn btn-outline btn-sm" type="button" onclick="descargarXmlCfdi('${escaparHTML(factura.id)}')">${cfdi.timbrado ? 'Descargar XML CFDI' : 'Descargar XML CFDI (borrador)'}</button>` : ''}
         ${esAdmin && estado !== 'CANCELADA' ? `<button class="btn btn-danger btn-sm" type="button" onclick="cancelarFacturaAdmin('${escaparHTML(factura.id)}', this)">Cancelar factura</button>` : ''}
       </div>
     </article>`;
@@ -3329,6 +3357,7 @@ function descargarFactura(id) {
   const avisoMuestra = factura.esMuestra
     ? '<div class="notice"><strong>Factura de demostración; no corresponde a una transacción real.</strong></div>'
     : '';
+  const cfdi = estadoCfdiFactura(factura);
   const filasConceptos = conceptos.length
     ? conceptos.map(concepto => `
         <tr>
@@ -3385,6 +3414,8 @@ function descargarFactura(id) {
           <section><h2>Datos de facturación</h2><div>Pedido: ${escaparHTML(factura.pedidoId)}</div>
             <div>Uso CFDI: ${escaparHTML(factura.uso)}</div><div>Forma de pago: ${escaparHTML(factura.formaPago)}</div>
             <div>Método de pago: ${escaparHTML(factura.metodoPago)}</div><div>Correo: ${escaparHTML(factura.correo)}</div>
+            <div>CFDI: ${escaparHTML(cfdi.etiqueta)}</div>
+            ${factura.uuidFiscal ? `<div>UUID: ${escaparHTML(factura.uuidFiscal)}${factura.fechaTimbrado ? ` · Timbrado: ${escaparHTML(factura.fechaTimbrado)}` : ''}</div>` : ''}
           </section>
         </div>
         <table><thead><tr><th>SKU</th><th>Descripción</th><th class="number">Cant.</th><th class="number">Precio unit.</th><th class="number">Descuento</th><th class="number">Importe</th></tr></thead>
@@ -3402,6 +3433,39 @@ function descargarFactura(id) {
   pagina.document.open();
   pagina.document.write(html);
   pagina.document.close();
+}
+
+async function descargarXmlCfdi(id) {
+  if (!apiConectada) {
+    toast('El modo de demostración es de solo lectura; no se puede descargar el XML CFDI.');
+    return;
+  }
+  try {
+    const response = await fetch(`${API_URL}?ruta=facturas/xml&id=${encodeURIComponent(id)}`, {
+      method: 'GET',
+      credentials: 'same-origin'
+    });
+    if (!response.ok) {
+      let mensaje = 'No se pudo generar el XML CFDI.';
+      try {
+        const data = await response.json();
+        if (data && data.error) mensaje = data.error;
+      } catch (_) {}
+      throw new Error(mensaje);
+    }
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const enlace = document.createElement('a');
+    enlace.href = url;
+    enlace.download = `${id}.xml`;
+    document.body.appendChild(enlace);
+    enlace.click();
+    enlace.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast(`XML CFDI de ${id} descargado.`);
+  } catch (error) {
+    toast(error.message);
+  }
 }
 
 function formatearMonedaFactura(valor) {
@@ -3494,6 +3558,8 @@ function abrirEdicionProductoAdmin(id) {
   document.getElementById('editar-prod-modelo').value = producto.modelo || '';
   document.getElementById('editar-prod-carac').value = producto.caracteristicas || '';
   document.getElementById('editar-prod-compatibilidades').value = producto.compatibilidades || '';
+  document.getElementById('editar-prod-clave-prod-serv').value = producto.claveProdServ || '01010101';
+  document.getElementById('editar-prod-clave-unidad').value = producto.claveUnidad || 'H87';
   document.getElementById('editar-prod-costo').value = Number(producto.costo || 0);
   document.getElementById('editar-prod-precio').value = Number(producto.precio || 0);
   document.getElementById('editar-prod-stock').value = Number(producto.stock || 0);
@@ -3520,6 +3586,8 @@ async function guardarEdicionProductoAdmin(event) {
     modelo: document.getElementById('editar-prod-modelo').value.trim(),
     caracteristicas: document.getElementById('editar-prod-carac').value.trim(),
     compatibilidades: document.getElementById('editar-prod-compatibilidades').value.trim(),
+    claveProdServ: document.getElementById('editar-prod-clave-prod-serv').value.trim(),
+    claveUnidad: document.getElementById('editar-prod-clave-unidad').value.trim().toUpperCase(),
     costo: Number(document.getElementById('editar-prod-costo').value),
     precio: Number(document.getElementById('editar-prod-precio').value),
     stock: Number(document.getElementById('editar-prod-stock').value),
@@ -3576,6 +3644,8 @@ async function altaProductoAdmin() {
   const modelo = document.getElementById('adm-prod-modelo').value.trim();
   const carac = document.getElementById('adm-prod-carac').value.trim();
   const compatibilidades = document.getElementById('adm-prod-compatibilidades').value.trim();
+  const claveProdServ = document.getElementById('adm-prod-clave-prod-serv').value.trim() || '01010101';
+  const claveUnidad = (document.getElementById('adm-prod-clave-unidad').value.trim() || 'H87').toUpperCase();
   const costo = parseFloat(document.getElementById('adm-prod-costo').value) || 0;
   const precio = parseFloat(document.getElementById('adm-prod-precio').value) || 0;
   const stock = parseInt(document.getElementById('adm-prod-stock').value, 10) || 0;
@@ -3585,15 +3655,18 @@ async function altaProductoAdmin() {
   const archivos = Array.from(inputImagenes?.files || []);
 
   if (!nombre) { toast('Ingresa el nombre del producto.'); return; }
+  if (!/^[0-9]{8}$/.test(claveProdServ) || !/^[A-Z0-9]{1,20}$/.test(claveUnidad)) {
+    toast('Las claves SAT del producto deben tener 8 dígitos (producto/servicio) y hasta 20 caracteres alfanuméricos (unidad).'); return;
+  }
   if (DB.productos.some(p => p.id === id)) { toast('Ese SKU ya existe.'); return; }
   if (archivos.length > 8 || archivos.some(f => !['image/jpeg','image/png','image/webp'].includes(f.type) || f.size > 5 * 1024 * 1024)) {
     toast('Selecciona hasta 8 imágenes JPG, PNG o WebP de máximo 5 MB cada una.'); return;
   }
 
-  const nuevo = { id, nombre, categoria: cat, marca, modelo, caracteristicas: carac, compatibilidades, costo, precio, stock, stockMin, proveedorId };
+  const nuevo = { id, nombre, categoria: cat, marca, modelo, caracteristicas: carac, compatibilidades, claveProdServ, claveUnidad, costo, precio, stock, stockMin, proveedorId };
   try {
     const form = new FormData();
-    Object.entries({id,nombre,categoria:cat,marca,modelo,caracteristicas:carac,compatibilidades,costo,precio,stock,stockMin,proveedorId}).forEach(([k,v]) => form.append(k, v));
+    Object.entries({id,nombre,categoria:cat,marca,modelo,caracteristicas:carac,compatibilidades,claveProdServ,claveUnidad,costo,precio,stock,stockMin,proveedorId}).forEach(([k,v]) => form.append(k, v));
     archivos.forEach(file => form.append('imagenes[]', file));
     if (!csrfToken) await obtenerCsrfToken();
     let response = await fetch(`${API_URL}?ruta=productos`, {
@@ -3630,6 +3703,8 @@ async function altaProductoAdmin() {
   document.getElementById('adm-prod-modelo').value = '';
   document.getElementById('adm-prod-carac').value = '';
   document.getElementById('adm-prod-compatibilidades').value = '';
+  document.getElementById('adm-prod-clave-prod-serv').value = '01010101';
+  document.getElementById('adm-prod-clave-unidad').value = 'H87';
   if (inputImagenes) inputImagenes.value = '';
   const preview = document.getElementById('adm-prod-images-preview');
   if (preview) preview.innerHTML = '';
@@ -3957,10 +4032,11 @@ function renderTablaFacturas(facturas = DB.facturas, mensajeVacio = 'No hay fact
         <td>$${Number(f.subtotal || 0).toLocaleString('es-MX')}</td>
         <td>$${Number(f.iva || 0).toLocaleString('es-MX')}</td>
         <td>$${Number(f.total || 0).toLocaleString('es-MX')}</td>
-        <td><span class="pill ${String(f.estado || '').toUpperCase() === 'CANCELADA' ? 'pill-red' : (f.esMuestra ? 'pill-warn' : 'pill-ok')}">${f.esMuestra ? `Muestra${String(f.estado || '').toUpperCase() === 'CANCELADA' ? ' · Cancelada' : ''}` : escaparHTML(f.estado)}</span>${String(f.estado || '').toUpperCase() === 'CANCELADA' && f.fechaCancelacion ? `<br><small class="muted">${escaparHTML(f.fechaCancelacion)}</small>` : ''}</td>
+        <td><span class="pill ${String(f.estado || '').toUpperCase() === 'CANCELADA' ? 'pill-red' : (f.esMuestra ? 'pill-warn' : 'pill-ok')}">${f.esMuestra ? `Muestra${String(f.estado || '').toUpperCase() === 'CANCELADA' ? ' · Cancelada' : ''}` : escaparHTML(f.estado)}</span>${String(f.estado || '').toUpperCase() === 'CANCELADA' && f.fechaCancelacion ? `<br><small class="muted">${escaparHTML(f.fechaCancelacion)}</small>` : ''}<br><small class="muted">CFDI: ${escaparHTML(estadoCfdiFactura(f).etiqueta)}${f.uuidFiscal ? ` · ${escaparHTML(f.uuidFiscal)}` : ''}</small></td>
         <td>
           <div class="table-actions">
             <button class="btn btn-primary btn-sm" type="button" onclick="descargarFactura('${escaparHTML(f.id)}')">Descargar PDF</button>
+            ${!f.esMuestra && String(f.estado || '').toUpperCase() !== 'CANCELADA' ? `<button class="btn btn-outline btn-sm" type="button" onclick="descargarXmlCfdi('${escaparHTML(f.id)}')">Descargar XML</button>` : ''}
             ${String(f.estado || '').toUpperCase() !== 'CANCELADA' ? `<button class="btn btn-danger btn-sm" type="button" onclick="cancelarFacturaAdmin('${escaparHTML(f.id)}', this)">Cancelar</button>` : ''}
           </div>
         </td>

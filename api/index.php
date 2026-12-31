@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__ . '/cfdi.php';
+
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
 header('X-Content-Type-Options: nosniff');
@@ -1219,6 +1221,11 @@ function mapFactura(array $f): array
         'iva' => (float)($f['IVA'] ?? 0),
         'total' => (float)($f['TOTAL'] ?? 0),
         'estado' => $f['ESTADO_FACTURA'] ?? 'PENDIENTE',
+        'estadoCfdi' => $f['ESTADO_CFDI'] ?? 'NO_TIMBRADO',
+        'uuidFiscal' => $f['UUID_FISCAL'] ?? '',
+        'fechaTimbrado' => !empty($f['FECHA_TIMBRADO']) ? date('Y-m-d H:i', strtotime((string)$f['FECHA_TIMBRADO'])) : '',
+        'pacProveedor' => $f['PAC_PROVEEDOR'] ?? '',
+        'mensajeCfdi' => $f['MENSAJE_CFDI'] ?? '',
         'fechaCancelacion' => !empty($f['FECHA_CANCELACION']) ? date('Y-m-d H:i', strtotime((string)$f['FECHA_CANCELACION'])) : '',
         'cliente' => $f['NOMBRE_CLIENTE'] ?? '',
     ];
@@ -2326,7 +2333,8 @@ try {
         $esAdmin = $user !== null && ($user['ROL'] ?? '') === 'ADMIN';
         $includeDisabled = ($_GET['todos'] ?? '') === '1' && $esAdmin;
         $sql = "SELECT p.ID_PRODUCTO, p.NOMBRE_PRODUCTO, COALESCE(c.NOMBRE_CATEGORIA, 'Sin categoría') AS CATEGORIA,
-                    p.MARCA, p.MODELO, p.DESCRIPCION_PRODUCTO, p.COMPATIBILIDADES, p.COSTO, p.PRECIO_VENTA, p.STOCK, p.STOCK_MINIMO, p.DISPONIBLE,
+                    p.MARCA, p.MODELO, p.DESCRIPCION_PRODUCTO, p.COMPATIBILIDADES, p.CLAVE_PROD_SERV, p.CLAVE_UNIDAD,
+                    p.COSTO, p.PRECIO_VENTA, p.STOCK, p.STOCK_MINIMO, p.DISPONIBLE,
                     (SELECT pp.ID_PROVEEDOR FROM PRODUCTO_PROVEEDOR pp WHERE pp.ID_PRODUCTO = p.ID_PRODUCTO LIMIT 1) AS ID_PROVEEDOR
              FROM PRODUCTO p LEFT JOIN CATEGORIA c ON c.ID_CATEGORIA = p.ID_CATEGORIA";
         if (!$includeDisabled) $sql .= " WHERE p.DISPONIBLE = 1";
@@ -2337,6 +2345,8 @@ try {
                 'id' => $p['ID_PRODUCTO'], 'nombre' => $p['NOMBRE_PRODUCTO'], 'categoria' => $p['CATEGORIA'],
                 'marca' => $p['MARCA'] ?? '', 'modelo' => $p['MODELO'] ?? '', 'caracteristicas' => $p['DESCRIPCION_PRODUCTO'] ?? '',
                 'compatibilidades' => $p['COMPATIBILIDADES'] ?? '',
+                'claveProdServ' => trim((string)($p['CLAVE_PROD_SERV'] ?? '')) ?: '01010101',
+                'claveUnidad' => strtoupper(trim((string)($p['CLAVE_UNIDAD'] ?? ''))) ?: 'H87',
                 'precio' => (float)$p['PRECIO_VENTA'], 'stock' => (int)$p['STOCK'],
                 'disponible' => (int)$p['DISPONIBLE'] === 1,
                 'imagenes' => $images[(string)$p['ID_PRODUCTO']] ?? [],
@@ -2365,6 +2375,10 @@ try {
         $model = trim((string)($_POST['modelo'] ?? ''));
         $features = trim((string)($_POST['caracteristicas'] ?? ''));
         $compatibilities = trim((string)($_POST['compatibilidades'] ?? ''));
+        $claveProdServ = trim((string)($_POST['claveProdServ'] ?? ''));
+        if ($claveProdServ === '') $claveProdServ = '01010101';
+        $claveUnidad = strtoupper(trim((string)($_POST['claveUnidad'] ?? '')));
+        if ($claveUnidad === '') $claveUnidad = 'H87';
         $images = $_FILES['imagenes'] ?? null;
         $fileCount = is_array($images['name'] ?? null) ? count($images['name']) : 0;
         if (!preg_match('/^[A-Za-z0-9_-]{1,20}$/', $id) || $name === '' || longitudTexto($name) > 80 || $category === '' || longitudTexto($category) > 40 || $fileCount > 8) {
@@ -2372,6 +2386,9 @@ try {
         }
         if (longitudTexto($brand) > 30 || longitudTexto($model) > 30 || longitudTexto($features) > 2000 || longitudTexto($compatibilities) > 2000) {
             responder(422, ['error' => 'La marca y el modelo admiten máximo 30 caracteres; las características y compatibilidades, máximo 2000.']);
+        }
+        if (!preg_match('/^[0-9]{8}$/', $claveProdServ) || !preg_match('/^[A-Z0-9]{1,20}$/', $claveUnidad)) {
+            responder(422, ['error' => 'Las claves SAT del producto deben tener 8 dígitos (producto/servicio) y hasta 20 caracteres alfanuméricos (unidad).']);
         }
         $cost = montoValido($_POST['costo'] ?? 0);
         $price = montoValido($_POST['precio'] ?? 0);
@@ -2389,8 +2406,8 @@ try {
         $uploaded = [];
         try {
             $pdo->beginTransaction();
-            $create = $pdo->prepare('INSERT INTO PRODUCTO (ID_PRODUCTO, ID_CATEGORIA, ID_USUARIO_ALTA, NOMBRE_PRODUCTO, DESCRIPCION_PRODUCTO, COMPATIBILIDADES, MARCA, MODELO, COSTO, PRECIO_VENTA, STOCK, STOCK_MINIMO) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
-            $create->execute([$id, $categoryId, (int)($_SESSION['user_id'] ?? 0) ?: null, $name, $features, $compatibilities ?: null, $brand ?: null, $model ?: null, $cost, $price, $stock, $stockMin]);
+            $create = $pdo->prepare('INSERT INTO PRODUCTO (ID_PRODUCTO, ID_CATEGORIA, ID_USUARIO_ALTA, NOMBRE_PRODUCTO, DESCRIPCION_PRODUCTO, COMPATIBILIDADES, MARCA, MODELO, CLAVE_PROD_SERV, CLAVE_UNIDAD, COSTO, PRECIO_VENTA, STOCK, STOCK_MINIMO) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+            $create->execute([$id, $categoryId, (int)($_SESSION['user_id'] ?? 0) ?: null, $name, $features, $compatibilities ?: null, $brand ?: null, $model ?: null, $claveProdServ, $claveUnidad, $cost, $price, $stock, $stockMin]);
             if ($providerId > 0) {
                 $pdo->prepare('INSERT INTO PRODUCTO_PROVEEDOR (ID_PRODUCTO, ID_PROVEEDOR, COSTO_ACORDADO) VALUES (?, ?, ?)')->execute([$id, $providerId, $cost]);
             }
@@ -2422,7 +2439,7 @@ try {
             if ($e instanceof PDOException && str_contains($e->getMessage(), '1062')) responder(409, ['error' => 'Ese SKU ya está registrado.']);
             throw $e;
         }
-        responder(201, ['producto' => ['id'=>$id, 'nombre'=>$name, 'categoria'=>$category, 'marca'=>$brand, 'modelo'=>$model, 'caracteristicas'=>$features, 'compatibilidades'=>$compatibilities, 'costo'=>$cost, 'precio'=>$price, 'stock'=>$stock, 'stockMin'=>$stockMin, 'proveedorId'=>$providerId > 0 ? (string)$providerId : '', 'disponible'=>true, 'imagenes'=>array_map(static fn($file) => 'uploads/productos/' . rawurlencode($id) . '/' . basename($file), $uploaded)]]);
+        responder(201, ['producto' => ['id'=>$id, 'nombre'=>$name, 'categoria'=>$category, 'marca'=>$brand, 'modelo'=>$model, 'caracteristicas'=>$features, 'compatibilidades'=>$compatibilities, 'claveProdServ'=>$claveProdServ, 'claveUnidad'=>$claveUnidad, 'costo'=>$cost, 'precio'=>$price, 'stock'=>$stock, 'stockMin'=>$stockMin, 'proveedorId'=>$providerId > 0 ? (string)$providerId : '', 'disponible'=>true, 'imagenes'=>array_map(static fn($file) => 'uploads/productos/' . rawurlencode($id) . '/' . basename($file), $uploaded)]]);
     }
 
     if (($method === 'PUT' || $method === 'PATCH') && $route === 'productos') {
@@ -2443,6 +2460,13 @@ try {
         $brand = array_key_exists('marca', $input) ? trim((string)$input['marca']) : (string)($current['MARCA'] ?? '');
         $model = array_key_exists('modelo', $input) ? trim((string)$input['modelo']) : (string)($current['MODELO'] ?? '');
         if (longitudTexto($brand) > 30 || longitudTexto($model) > 30) responder(422, ['error' => 'La marca y el modelo admiten máximo 30 caracteres.']);
+        $claveProdServ = array_key_exists('claveProdServ', $input) ? trim((string)$input['claveProdServ']) : (string)($current['CLAVE_PROD_SERV'] ?? '01010101');
+        if ($claveProdServ === '') $claveProdServ = '01010101';
+        $claveUnidad = array_key_exists('claveUnidad', $input) ? strtoupper(trim((string)$input['claveUnidad'])) : strtoupper(trim((string)($current['CLAVE_UNIDAD'] ?? 'H87')));
+        if ($claveUnidad === '') $claveUnidad = 'H87';
+        if (!preg_match('/^[0-9]{8}$/', $claveProdServ) || !preg_match('/^[A-Z0-9]{1,20}$/', $claveUnidad)) {
+            responder(422, ['error' => 'Las claves SAT del producto deben tener 8 dígitos (producto/servicio) y hasta 20 caracteres alfanuméricos (unidad).']);
+        }
         $categoryId = $current['ID_CATEGORIA'];
         if (array_key_exists('categoria', $input)) {
             $category = trim((string)$input['categoria']);
@@ -2470,13 +2494,15 @@ try {
         $disponible = array_key_exists('disponible', $input) ? ((int)!empty($input['disponible'])) : (int)$current['DISPONIBLE'];
         $pdo->beginTransaction();
         try {
-            $pdo->prepare('UPDATE PRODUCTO SET ID_CATEGORIA = ?, NOMBRE_PRODUCTO = ?, DESCRIPCION_PRODUCTO = ?, COMPATIBILIDADES = ?, MARCA = ?, MODELO = ?, COSTO = ?, PRECIO_VENTA = ?, STOCK = ?, STOCK_MINIMO = ?, DISPONIBLE = ? WHERE ID_PRODUCTO = ?')->execute([
+            $pdo->prepare('UPDATE PRODUCTO SET ID_CATEGORIA = ?, NOMBRE_PRODUCTO = ?, DESCRIPCION_PRODUCTO = ?, COMPATIBILIDADES = ?, MARCA = ?, MODELO = ?, CLAVE_PROD_SERV = ?, CLAVE_UNIDAD = ?, COSTO = ?, PRECIO_VENTA = ?, STOCK = ?, STOCK_MINIMO = ?, DISPONIBLE = ? WHERE ID_PRODUCTO = ?')->execute([
                 $categoryId,
                 $name,
                 $features,
                 $compatibilities ?: null,
                 $brand ?: null,
                 $model ?: null,
+                $claveProdServ,
+                $claveUnidad,
                 $cost,
                 $price,
                 $stock,
@@ -2493,10 +2519,10 @@ try {
             if ($pdo->inTransaction()) $pdo->rollBack();
             throw $e;
         }
-        $stmt = $pdo->prepare("SELECT p.ID_PRODUCTO, p.NOMBRE_PRODUCTO, COALESCE(c.NOMBRE_CATEGORIA, 'Sin categoría') AS CATEGORIA, p.MARCA, p.MODELO, p.DESCRIPCION_PRODUCTO, p.COMPATIBILIDADES, p.COSTO, p.PRECIO_VENTA, p.STOCK, p.STOCK_MINIMO, p.DISPONIBLE, (SELECT pp.ID_PROVEEDOR FROM PRODUCTO_PROVEEDOR pp WHERE pp.ID_PRODUCTO = p.ID_PRODUCTO LIMIT 1) AS ID_PROVEEDOR FROM PRODUCTO p LEFT JOIN CATEGORIA c ON c.ID_CATEGORIA = p.ID_CATEGORIA WHERE p.ID_PRODUCTO = ? LIMIT 1");
+        $stmt = $pdo->prepare("SELECT p.ID_PRODUCTO, p.NOMBRE_PRODUCTO, COALESCE(c.NOMBRE_CATEGORIA, 'Sin categoría') AS CATEGORIA, p.MARCA, p.MODELO, p.DESCRIPCION_PRODUCTO, p.COMPATIBILIDADES, p.CLAVE_PROD_SERV, p.CLAVE_UNIDAD, p.COSTO, p.PRECIO_VENTA, p.STOCK, p.STOCK_MINIMO, p.DISPONIBLE, (SELECT pp.ID_PROVEEDOR FROM PRODUCTO_PROVEEDOR pp WHERE pp.ID_PRODUCTO = p.ID_PRODUCTO LIMIT 1) AS ID_PROVEEDOR FROM PRODUCTO p LEFT JOIN CATEGORIA c ON c.ID_CATEGORIA = p.ID_CATEGORIA WHERE p.ID_PRODUCTO = ? LIMIT 1");
         $stmt->execute([$id]); $p = $stmt->fetch();
         $imgs = $pdo->prepare('SELECT RUTA_IMAGEN FROM PRODUCTO_IMAGEN WHERE ID_PRODUCTO = ? ORDER BY POSICION, ID_IMAGEN'); $imgs->execute([$id]);
-        responder(200, ['producto' => ['id'=>$p['ID_PRODUCTO'],'nombre'=>$p['NOMBRE_PRODUCTO'],'categoria'=>$p['CATEGORIA'],'marca'=>$p['MARCA'] ?? '','modelo'=>$p['MODELO'] ?? '','caracteristicas'=>$p['DESCRIPCION_PRODUCTO'] ?? '','compatibilidades'=>$p['COMPATIBILIDADES'] ?? '','costo'=>(float)$p['COSTO'],'precio'=>(float)$p['PRECIO_VENTA'],'stock'=>(int)$p['STOCK'],'stockMin'=>(int)$p['STOCK_MINIMO'],'proveedorId'=>$p['ID_PROVEEDOR']===null?'':(string)$p['ID_PROVEEDOR'],'disponible'=>(int)$p['DISPONIBLE']===1,'imagenes'=>$imgs->fetchAll(PDO::FETCH_COLUMN)]]);
+        responder(200, ['producto' => ['id'=>$p['ID_PRODUCTO'],'nombre'=>$p['NOMBRE_PRODUCTO'],'categoria'=>$p['CATEGORIA'],'marca'=>$p['MARCA'] ?? '','modelo'=>$p['MODELO'] ?? '','caracteristicas'=>$p['DESCRIPCION_PRODUCTO'] ?? '','compatibilidades'=>$p['COMPATIBILIDADES'] ?? '','claveProdServ'=>trim((string)($p['CLAVE_PROD_SERV'] ?? '')) ?: '01010101','claveUnidad'=>strtoupper(trim((string)($p['CLAVE_UNIDAD'] ?? ''))) ?: 'H87','costo'=>(float)$p['COSTO'],'precio'=>(float)$p['PRECIO_VENTA'],'stock'=>(int)$p['STOCK'],'stockMin'=>(int)$p['STOCK_MINIMO'],'proveedorId'=>$p['ID_PROVEEDOR']===null?'':(string)$p['ID_PROVEEDOR'],'disponible'=>(int)$p['DISPONIBLE']===1,'imagenes'=>$imgs->fetchAll(PDO::FETCH_COLUMN)]]);
     }
 
     if ($method === 'DELETE' && $route === 'productos') {
@@ -3013,6 +3039,163 @@ try {
         responder(201, ['pago' => $resumen['pago'] ?? null, 'url' => $urlStripe]);
     }
     // ---------- FACTURAS ----------
+    if ($method === 'GET' && $route === 'facturacion/estado') {
+        usuarioAdminRequerido($pdo);
+        responder(200, ['facturacion' => cfdiEstadoConfiguracion($config)]);
+    }
+
+    if ($method === 'GET' && $route === 'facturas/cfdi') {
+        $user = usuarioAutenticadoRequerido($pdo);
+        $facturaId = idDesdeFolio(trim((string)($_GET['id'] ?? '')), 'FAC-');
+        if (!$facturaId) responder(422, ['error' => 'Folio de factura no válido.']);
+        $factura = cfdiObtenerFactura($pdo, $facturaId);
+        if (!$factura) responder(404, ['error' => 'La factura no existe.']);
+        if (($user['ROL'] ?? '') !== 'ADMIN') {
+            $clienteId = (int)($user['ID_CLIENTE'] ?? 0);
+            if ($clienteId <= 0 || (int)$factura['ID_CLIENTE'] !== $clienteId) {
+                responder(403, ['error' => 'No puedes consultar el CFDI de esta factura.']);
+            }
+        }
+        $xmlGuardado = trim((string)($factura['XML_CFDI'] ?? ''));
+        $estadoCfdi = (string)($factura['ESTADO_CFDI'] ?? 'NO_TIMBRADO');
+        if ($xmlGuardado !== '') {
+            responder(200, [
+                'facturaId' => folioFactura($facturaId),
+                'estadoCfdi' => $estadoCfdi,
+                'uuidFiscal' => (string)($factura['UUID_FISCAL'] ?? ''),
+                'fechaTimbrado' => !empty($factura['FECHA_TIMBRADO']) ? date('Y-m-d H:i', strtotime((string)$factura['FECHA_TIMBRADO'])) : '',
+                'pacProveedor' => (string)($factura['PAC_PROVEEDOR'] ?? ''),
+                'xml' => $xmlGuardado,
+                'avisos' => [],
+                'timbrado' => $estadoCfdi === 'TIMBRADO',
+            ]);
+        }
+        $preparado = cfdiPrepararFactura($pdo, $factura, $config);
+        if (!$preparado['ok']) {
+            responder((int)$preparado['status'], [
+                'error' => $preparado['errores'][0] ?? 'No se pudo generar el CFDI.',
+                'errores' => $preparado['errores'],
+                'avisos' => $preparado['avisos'],
+            ]);
+        }
+        responder(200, [
+            'facturaId' => folioFactura($facturaId),
+            'estadoCfdi' => $estadoCfdi,
+            'uuidFiscal' => (string)($factura['UUID_FISCAL'] ?? ''),
+            'fechaTimbrado' => '',
+            'pacProveedor' => (string)($factura['PAC_PROVEEDOR'] ?? ''),
+            'xml' => $preparado['xml'],
+            'avisos' => $preparado['avisos'],
+            'timbrado' => false,
+        ]);
+    }
+
+    if ($method === 'GET' && $route === 'facturas/xml') {
+        $user = usuarioAutenticadoRequerido($pdo);
+        $facturaId = idDesdeFolio(trim((string)($_GET['id'] ?? '')), 'FAC-');
+        if (!$facturaId) responder(422, ['error' => 'Folio de factura no válido.']);
+        $factura = cfdiObtenerFactura($pdo, $facturaId);
+        if (!$factura) responder(404, ['error' => 'La factura no existe.']);
+        if (($user['ROL'] ?? '') !== 'ADMIN') {
+            $clienteId = (int)($user['ID_CLIENTE'] ?? 0);
+            if ($clienteId <= 0 || (int)$factura['ID_CLIENTE'] !== $clienteId) {
+                responder(403, ['error' => 'No puedes descargar el CFDI de esta factura.']);
+            }
+        }
+        $xml = trim((string)($factura['XML_CFDI'] ?? ''));
+        if ($xml === '') {
+            $preparado = cfdiPrepararFactura($pdo, $factura, $config);
+            if (!$preparado['ok']) {
+                responder((int)$preparado['status'], [
+                    'error' => $preparado['errores'][0] ?? 'No se pudo generar el CFDI.',
+                    'errores' => $preparado['errores'],
+                    'avisos' => $preparado['avisos'],
+                ]);
+            }
+            $xml = (string)$preparado['xml'];
+        }
+        header('Content-Type: application/xml; charset=utf-8');
+        header('Content-Disposition: attachment; filename="' . folioFactura($facturaId) . '.xml"');
+        echo $xml;
+        exit;
+    }
+
+    if ($method === 'POST' && $route === 'facturas/timbrar') {
+        usuarioAdminRequerido($pdo);
+        $input = obtenerJson();
+        $facturaId = idDesdeFolio(trim((string)($input['id'] ?? '')), 'FAC-');
+        if (!$facturaId) responder(422, ['error' => 'Folio de factura no válido.']);
+        $pdo->beginTransaction();
+        try {
+            $lock = $pdo->prepare('SELECT ID_FACTURA, ESTADO_FACTURA, ESTADO_CFDI FROM FACTURA WHERE ID_FACTURA = ? LIMIT 1 FOR UPDATE');
+            $lock->execute([$facturaId]);
+            $bloqueada = $lock->fetch();
+            if (!$bloqueada) { $pdo->rollBack(); responder(404, ['error' => 'La factura no existe.']); }
+            if (strtoupper((string)$bloqueada['ESTADO_FACTURA']) === 'CANCELADA') {
+                $pdo->rollBack();
+                responder(409, ['error' => 'No se puede timbrar una factura cancelada.']);
+            }
+            if (strtoupper((string)$bloqueada['ESTADO_CFDI']) === 'TIMBRADO') {
+                $pdo->rollBack();
+                responder(409, ['error' => 'La factura ya tiene un CFDI timbrado.']);
+            }
+            $pac = cfdiPacDesdeConfig($config);
+            if (!$pac) {
+                $pdo->rollBack();
+                responder(503, ['error' => 'El timbrado no está habilitado. Configura facturacion.pac con el proveedor simulado en modo prueba para pruebas locales.']);
+            }
+            $factura = cfdiObtenerFactura($pdo, $facturaId);
+            if (!$factura) { $pdo->rollBack(); responder(404, ['error' => 'La factura no existe.']); }
+            $preparado = cfdiPrepararFactura($pdo, $factura, $config);
+            if (!$preparado['ok']) {
+                $pdo->rollBack();
+                responder((int)$preparado['status'], [
+                    'error' => $preparado['errores'][0] ?? 'No se pudo preparar el CFDI.',
+                    'errores' => $preparado['errores'],
+                    'avisos' => $preparado['avisos'],
+                ]);
+            }
+            try {
+                $resultado = $pac->timbrar((string)$preparado['xml'], ['facturaId' => $facturaId, 'folio' => folioFactura($facturaId)]);
+            } catch (Throwable $e) {
+                $mensajeError = function_exists('mb_substr') ? mb_substr($e->getMessage(), 0, 255, 'UTF-8') : substr($e->getMessage(), 0, 255);
+                $pdo->prepare("UPDATE FACTURA SET ESTADO_CFDI = 'ERROR', MENSAJE_CFDI = ? WHERE ID_FACTURA = ?")
+                    ->execute([$mensajeError, $facturaId]);
+                $pdo->commit();
+                responder(502, ['error' => 'El PAC rechazó el timbrado: ' . $e->getMessage()]);
+            }
+            $uuid = strtoupper(trim((string)($resultado['uuid'] ?? '')));
+            $xmlTimbrado = (string)($resultado['xml'] ?? '');
+            if (!preg_match('/^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/', $uuid) || trim($xmlTimbrado) === '') {
+                $pdo->prepare("UPDATE FACTURA SET ESTADO_CFDI = 'ERROR', MENSAJE_CFDI = ? WHERE ID_FACTURA = ?")
+                    ->execute(['Respuesta del PAC incompleta.', $facturaId]);
+                $pdo->commit();
+                responder(502, ['error' => 'El PAC devolvió una respuesta incompleta.']);
+            }
+            $mensaje = trim((string)($resultado['mensaje'] ?? ''));
+            if ($mensaje !== '') {
+                $mensaje = function_exists('mb_substr') ? mb_substr($mensaje, 0, 255, 'UTF-8') : substr($mensaje, 0, 255);
+            }
+            $pdo->prepare("UPDATE FACTURA SET ESTADO_CFDI = 'TIMBRADO', UUID_FISCAL = ?, FECHA_TIMBRADO = NOW(), XML_CFDI = ?, PAC_PROVEEDOR = ?, MENSAJE_CFDI = ? WHERE ID_FACTURA = ?")
+                ->execute([$uuid, $xmlTimbrado, $pac->nombre(), $mensaje !== '' ? $mensaje : null, $facturaId]);
+            $pdo->commit();
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            if ($e instanceof PDOException && (int)($e->errorInfo[1] ?? 0) === 1062) {
+                responder(409, ['error' => 'Ya existe una factura con ese UUID fiscal.']);
+            }
+            throw $e;
+        }
+        responder(200, [
+            'ok' => true,
+            'facturaId' => folioFactura($facturaId),
+            'estadoCfdi' => 'TIMBRADO',
+            'uuidFiscal' => $uuid,
+            'pacProveedor' => $pac->nombre(),
+            'mensaje' => $mensaje,
+        ]);
+    }
+
     if ($method === 'GET' && $route === 'facturas') {
         $user = usuarioSesion($pdo);
         if (!$user) responder(401, ['error' => 'Se requiere iniciar sesión.']);
@@ -3044,7 +3227,8 @@ try {
             }
             $where[] = '(' . implode(' OR ', $busqueda) . ')';
         }
-        $sql = "SELECT f.ID_FACTURA, f.FOLIO, f.ID_PEDIDO, f.FECHA_HORA_FACTURA, f.USO_CFDI, f.FORMA_PAGO, f.METODO_PAGO, f.CORREO_ENVIO, f.ESTADO_FACTURA, f.FECHA_CANCELACION,
+        $sql = "SELECT f.ID_FACTURA, f.FOLIO, f.ID_PEDIDO, f.FECHA_HORA_FACTURA, f.USO_CFDI, f.FORMA_PAGO, f.METODO_PAGO, f.CORREO_ENVIO, f.ESTADO_FACTURA,
+                f.ESTADO_CFDI, f.UUID_FISCAL, f.FECHA_TIMBRADO, f.PAC_PROVEEDOR, f.MENSAJE_CFDI, f.FECHA_CANCELACION,
                 df.RFC, df.RAZON_SOCIAL, df.REGIMEN_FISCAL, df.CP,
                 c.NOMBRE_CLIENTE, vt.SUBTOTAL, vt.IVA, vt.TOTAL
          FROM FACTURA f
@@ -3152,7 +3336,8 @@ try {
             $pdo->prepare("UPDATE PEDIDOS SET ESTADO_PEDIDO = CASE WHEN ESTADO_PEDIDO = 'ENTREGADO' THEN 'ENTREGADO' ELSE 'FACTURADO' END WHERE ID_PEDIDO = ?")->execute([$pedidoId]);
 
             $stmt = $pdo->prepare(
-                "SELECT f.ID_FACTURA, f.FOLIO, f.ID_PEDIDO, f.FECHA_HORA_FACTURA, f.USO_CFDI, f.FORMA_PAGO, f.METODO_PAGO, f.CORREO_ENVIO, f.ESTADO_FACTURA, f.FECHA_CANCELACION,
+                "SELECT f.ID_FACTURA, f.FOLIO, f.ID_PEDIDO, f.FECHA_HORA_FACTURA, f.USO_CFDI, f.FORMA_PAGO, f.METODO_PAGO, f.CORREO_ENVIO, f.ESTADO_FACTURA,
+                        f.ESTADO_CFDI, f.UUID_FISCAL, f.FECHA_TIMBRADO, f.PAC_PROVEEDOR, f.MENSAJE_CFDI, f.FECHA_CANCELACION,
                         df.RFC, df.RAZON_SOCIAL, df.REGIMEN_FISCAL, df.CP,
                         c.NOMBRE_CLIENTE, vt.SUBTOTAL, vt.IVA, vt.TOTAL
                  FROM FACTURA f
@@ -3193,11 +3378,37 @@ try {
             $bloquearPedido = $pdo->prepare('SELECT ID_PEDIDO FROM PEDIDOS WHERE ID_PEDIDO = ? LIMIT 1 FOR UPDATE');
             $bloquearPedido->execute([$pedidoId]);
             if (!$bloquearPedido->fetch()) { $pdo->rollBack(); responder(404, ['error' => 'El pedido de la factura no existe.']); }
-            $stmt = $pdo->prepare('SELECT ID_FACTURA, ID_PEDIDO, ESTADO_FACTURA FROM FACTURA WHERE ID_FACTURA = ? LIMIT 1 FOR UPDATE');
+            $stmt = $pdo->prepare('SELECT ID_FACTURA, ID_PEDIDO, ESTADO_FACTURA, ESTADO_CFDI, UUID_FISCAL FROM FACTURA WHERE ID_FACTURA = ? LIMIT 1 FOR UPDATE');
             $stmt->execute([$facturaId]);
             $factura = $stmt->fetch();
             if (!$factura) { $pdo->rollBack(); responder(404, ['error' => 'La factura no existe.']); }
             if (strtoupper((string)$factura['ESTADO_FACTURA']) !== 'CANCELADA') {
+                if (strtoupper((string)($factura['ESTADO_CFDI'] ?? 'NO_TIMBRADO')) === 'TIMBRADO') {
+                    $pac = cfdiPacDesdeConfig($config);
+                    if (!$pac) {
+                        $pdo->rollBack();
+                        responder(409, ['error' => 'La factura tiene un CFDI timbrado; configura un PAC para cancelarlo.']);
+                    }
+                    try {
+                        $resultadoCancelacion = $pac->cancelar([
+                            'facturaId' => $facturaId,
+                            'folio' => folioFactura($facturaId),
+                            'uuid' => (string)($factura['UUID_FISCAL'] ?? ''),
+                        ]);
+                        if (empty($resultadoCancelacion['ok'])) {
+                            throw new RuntimeException((string)($resultadoCancelacion['mensaje'] ?? 'El PAC rechazó la cancelación.'));
+                        }
+                    } catch (Throwable $e) {
+                        $pdo->rollBack();
+                        responder(502, ['error' => 'No se pudo cancelar el CFDI: ' . $e->getMessage()]);
+                    }
+                    $mensajeCancelacion = trim((string)($resultadoCancelacion['mensaje'] ?? ''));
+                    if ($mensajeCancelacion !== '') {
+                        $mensajeCancelacion = function_exists('mb_substr') ? mb_substr($mensajeCancelacion, 0, 255, 'UTF-8') : substr($mensajeCancelacion, 0, 255);
+                    }
+                    $pdo->prepare("UPDATE FACTURA SET ESTADO_CFDI = 'CANCELADO', MENSAJE_CFDI = ? WHERE ID_FACTURA = ?")
+                        ->execute([$mensajeCancelacion !== '' ? $mensajeCancelacion : null, $facturaId]);
+                }
                 $pdo->prepare("UPDATE FACTURA SET ESTADO_FACTURA = 'CANCELADA', FECHA_CANCELACION = NOW(), ID_USUARIO_CANCELACION = ? WHERE ID_FACTURA = ? AND ESTADO_FACTURA <> 'CANCELADA'")
                     ->execute([(int)$admin['ID_USUARIO'], $facturaId]);
             }
