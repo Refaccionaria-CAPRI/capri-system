@@ -70,9 +70,17 @@ function detectarMimeImagen(string $ruta): ?string
 function usuarioSesion(PDO $pdo): ?array
 {
     if (empty($_SESSION['user_id'])) return null;
-    $stmt = $pdo->prepare('SELECT U.ID_USUARIO, U.NOMBRE_USUARIO, U.ROL, U.ID_CLIENTE, U.FOTO_PERFIL, C.NOMBRE_CLIENTE, C.CORREO_CLIENTE, C.RFC_CLIENTE, C.CONTACTO_CLIENTE, C.DIRECCION_CLIENTE FROM USUARIOS U LEFT JOIN CLIENTES C ON C.ID_CLIENTE = U.ID_CLIENTE WHERE U.ID_USUARIO = ? AND U.ESTADO = 1 LIMIT 1');
+    $stmt = $pdo->prepare('SELECT U.ID_USUARIO, U.NOMBRE_USUARIO, U.ROL, U.ID_CLIENTE, U.FOTO_PERFIL, U.VERSION_SESION, C.NOMBRE_CLIENTE, C.CORREO_CLIENTE, C.RFC_CLIENTE, C.CONTACTO_CLIENTE, C.DIRECCION_CLIENTE FROM USUARIOS U LEFT JOIN CLIENTES C ON C.ID_CLIENTE = U.ID_CLIENTE WHERE U.ID_USUARIO = ? AND U.ESTADO = 1 LIMIT 1');
     $stmt->execute([(int)$_SESSION['user_id']]);
     $user = $stmt->fetch();
+    if (!$user) return null;
+    $versionSesion = (int)($user['VERSION_SESION'] ?? 0);
+    if ($versionSesion <= 0 || (int)($_SESSION['version_sesion'] ?? 0) !== $versionSesion) {
+        $_SESSION = [];
+        session_regenerate_id(true);
+        rotarCsrfToken();
+        return null;
+    }
     return $user ?: null;
 }
 
@@ -367,12 +375,39 @@ function tipoPagoStripe(?string $metodo): ?string
     return null;
 }
 
+function urlBaseConfigurada(string $valor, bool $permitirHttpLocal): string
+{
+    $url = rtrim(trim($valor), '/');
+    $partes = parse_url($url);
+    if ($url === '' || !is_array($partes) || empty($partes['scheme']) || empty($partes['host'])
+        || isset($partes['user']) || isset($partes['pass']) || isset($partes['query']) || isset($partes['fragment'])) {
+        throw new RuntimeException('La URL base debe ser absoluta y no incluir credenciales, consulta ni fragmento.');
+    }
+    $esquema = strtolower((string)$partes['scheme']);
+    $host = strtolower(trim((string)$partes['host'], '[]'));
+    $hostLocal = in_array($host, ['localhost', '127.0.0.1', '::1'], true);
+    if ($esquema !== 'https' && !($permitirHttpLocal && $esquema === 'http' && $hostLocal)) {
+        throw new RuntimeException('La URL base debe usar HTTPS; HTTP solo se permite en localhost durante pruebas.');
+    }
+    return $url;
+}
+
 function stripeConfig(array $config): ?array
 {
     $stripe = $config['stripe'] ?? null;
     if (!is_array($stripe)) return null;
+    $modo = strtolower(trim((string)($stripe['modo'] ?? 'prueba')));
+    if (!in_array($modo, ['prueba', 'produccion'], true)) {
+        error_log('[Capri API] Modo de Stripe no válido; usa prueba o produccion.');
+        return null;
+    }
     $secretKey = trim((string)($stripe['secret_key'] ?? ''));
-    if ($secretKey === '' || stripos($secretKey, 'CAMBIA') !== false || !preg_match('/^(sk|rk)_(test|live)_[A-Za-z0-9_]+$/', $secretKey)) {
+    if ($secretKey === '' || stripos($secretKey, 'CAMBIA') !== false) {
+        return null;
+    }
+    if (!preg_match('/^(sk|rk)_(test|live)_[A-Za-z0-9_]+$/', $secretKey, $coincidencias)
+        || $coincidencias[2] !== ($modo === 'prueba' ? 'test' : 'live')) {
+        error_log('[Capri API] La clave de Stripe no coincide con el modo configurado.');
         return null;
     }
     $webhookSecret = trim((string)($stripe['webhook_secret'] ?? ''));
@@ -384,17 +419,41 @@ function stripeConfig(array $config): ?array
     $oxxoDias = (int)($stripe['oxxo_expira_dias'] ?? 3);
     if ($oxxoDias < 1 || $oxxoDias > 7) $oxxoDias = 3;
     $apiBase = rtrim(trim((string)($stripe['api_base'] ?? '')), '/');
-    if ($apiBase === '' || !preg_match('#^https?://#i', $apiBase)) $apiBase = 'https://api.stripe.com';
+    if ($apiBase === '') {
+        $apiBase = 'https://api.stripe.com';
+    } elseif ($apiBase !== 'https://api.stripe.com') {
+        try {
+            $apiBase = urlBaseConfigurada($apiBase, $modo === 'prueba');
+        } catch (RuntimeException $e) {
+            error_log('[Capri API] api_base de Stripe no válida: ' . $e->getMessage());
+            return null;
+        }
+        $hostApi = strtolower(trim((string)parse_url($apiBase, PHP_URL_HOST), '[]'));
+        if ($modo !== 'prueba' || !in_array($hostApi, ['localhost', '127.0.0.1', '::1'], true)) {
+            error_log('[Capri API] api_base personalizada solo se permite en localhost y modo prueba.');
+            return null;
+        }
+    }
     $urlBase = trim((string)($stripe['url_base'] ?? ''));
-    if ($urlBase !== '' && !preg_match('#^https?://#i', $urlBase)) $urlBase = '';
+    if ($urlBase === '') {
+        error_log('[Capri API] Configura stripe.url_base con una URL canónica HTTPS antes de habilitar pagos.');
+        return null;
+    }
+    try {
+        $urlBase = urlBaseConfigurada($urlBase, $modo === 'prueba');
+    } catch (RuntimeException $e) {
+        error_log('[Capri API] stripe.url_base no válida: ' . $e->getMessage());
+        return null;
+    }
     return [
         'secret_key' => $secretKey,
         'webhook_secret' => $webhookSecret,
+        'modo' => $modo,
         'moneda' => $moneda,
         'expiracion_minutos' => $expiracion,
         'oxxo_expira_dias' => $oxxoDias,
         'api_base' => $apiBase,
-        'url_base' => $urlBase !== '' ? rtrim($urlBase, '/') : '',
+        'url_base' => $urlBase,
     ];
 }
 
@@ -453,16 +512,11 @@ function stripeSolicitud(array $stripe, string $metodo, string $ruta, array $par
 
 function stripeUrlBase(array $stripe): string
 {
-    if (!empty($stripe['url_base'])) return (string)$stripe['url_base'];
-    $host = trim((string)($_SERVER['HTTP_HOST'] ?? ''));
-    if ($host === '' || !preg_match('/^[A-Za-z0-9.\-:\[\]]+$/', $host)) {
-        throw new RuntimeException('No se pudo determinar el dominio público para el retorno de Stripe. Configura stripe.url_base.');
+    $urlBase = trim((string)($stripe['url_base'] ?? ''));
+    if ($urlBase === '') {
+        throw new RuntimeException('Configura stripe.url_base con el dominio canónico del sitio.');
     }
-    $https = (!empty($_SERVER['HTTPS']) && strtolower((string)$_SERVER['HTTPS']) !== 'off');
-    if (!$https && strtolower(trim((string)($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? ''))) === 'https') $https = true;
-    $script = str_replace('\\', '/', (string)($_SERVER['SCRIPT_NAME'] ?? '/api/index.php'));
-    $basePath = preg_replace('#/api$#', '', rtrim(dirname($script), '/'));
-    return ($https ? 'https' : 'http') . '://' . $host . $basePath;
+    return urlBaseConfigurada($urlBase, ($stripe['modo'] ?? '') === 'prueba');
 }
 
 function stripeFirmaValida(string $payload, string $cabecera, string $secreto, int $toleranciaSegundos = 300): bool
@@ -647,13 +701,19 @@ function urlBaseSitio(array $config): string
     $mail = is_array($config['mail'] ?? null) ? $config['mail'] : [];
     $stripe = is_array($config['stripe'] ?? null) ? $config['stripe'] : [];
     foreach ([$mail['url_base'] ?? '', $stripe['url_base'] ?? ''] as $candidata) {
-        $url = rtrim(trim((string)$candidata), '/');
-        if ($url !== '' && preg_match('#^https?://#i', $url)) return $url;
+        $url = trim((string)$candidata);
+        if ($url !== '') return urlBaseConfigurada($url, strtolower((string)($stripe['modo'] ?? 'prueba')) === 'prueba');
     }
+    throw new RuntimeException('Configura mail.url_base o stripe.url_base con el dominio canónico del sitio.');
+}
+
+function urlBaseSitioRequerida(array $config, string $mensaje): string
+{
     try {
-        return stripeUrlBase(['url_base' => '']);
-    } catch (Throwable $e) {
-        return 'http://127.0.0.1:8000';
+        return urlBaseSitio($config);
+    } catch (RuntimeException $e) {
+        error_log('[Capri API] URL canónica del sitio no disponible: ' . $e->getMessage());
+        responder(503, ['error' => $mensaje]);
     }
 }
 
@@ -837,6 +897,12 @@ function enviarCorreoPedido(array $config, array $pedido, bool $actualizacion = 
 {
     $para = trim((string)($pedido['correo'] ?? ''));
     if (!filter_var($para, FILTER_VALIDATE_EMAIL)) return;
+    try {
+        $urlBase = urlBaseSitio($config);
+    } catch (RuntimeException $e) {
+        error_log('[Capri Mail] No se envió el aviso del pedido por falta de URL canónica: ' . $e->getMessage());
+        return;
+    }
     $estado = strtoupper((string)($pedido['estado'] ?? 'PENDIENTE'));
     $folio = (string)($pedido['id'] ?? '');
     $cliente = trim((string)($pedido['cliente'] ?? '')) ?: 'cliente';
@@ -885,7 +951,7 @@ function enviarCorreoPedido(array $config, array $pedido, bool $actualizacion = 
         . '<tr><td style="padding:3px 0;color:#71717a;">IVA</td><td style="padding:3px 0;text-align:right;">' . escaparCorreo(formatearMonedaCorreo($iva)) . '</td></tr>'
         . '<tr><td style="padding:8px 0 0;font-weight:700;">Total</td><td style="padding:8px 0 0;text-align:right;font-weight:700;color:#dc2626;">' . escaparCorreo(formatearMonedaCorreo($total)) . '</td></tr>'
         . '</table>';
-    $url = urlBaseSitio($config) . '/index.html?pedidos=1';
+    $url = $urlBase . '/index.html?pedidos=1';
     $html = plantillaCorreo($asunto, $cuerpo, 'Ver mis pedidos', $url, 'Consulta el estado de tus pedidos iniciando sesión en Capri.');
     $texto = "Hola {$cliente},\n\n{$mensaje}\n\nFolio: {$folio}\nEstado: {$estado}\nMétodo de pago: {$metodoPago}\n"
         . ($fechaEntrega !== '' ? "Fecha de entrega: {$fechaEntrega}\n" : '')
@@ -1503,6 +1569,7 @@ try {
         if (!filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($email) > 100) {
             responder(422, ['error' => 'Escribe un correo electrónico válido.']);
         }
+        urlBaseSitioRequerida($config, 'El envío de verificación no está disponible. Configura una URL canónica segura en mail.url_base o stripe.url_base.');
         $ip = ipCliente();
         verificarRecaptcha($config, $captchaToken, $ip);
         $emailHash = hash('sha256', $email);
@@ -1566,7 +1633,7 @@ try {
             header('Retry-After: 900');
             responder(429, ['error' => 'Demasiados intentos fallidos. Espera 15 minutos antes de volver a intentarlo.']);
         }
-        $stmt = $pdo->prepare("SELECT U.ID_USUARIO, U.NOMBRE_USUARIO, U.PASSWORD_HASH, U.EMAIL_VERIFICADO, U.ROL, U.ID_CLIENTE, U.FOTO_PERFIL, C.NOMBRE_CLIENTE, C.CORREO_CLIENTE, C.RFC_CLIENTE, C.CONTACTO_CLIENTE, C.DIRECCION_CLIENTE FROM USUARIOS U LEFT JOIN CLIENTES C ON C.ID_CLIENTE = U.ID_CLIENTE WHERE (U.NOMBRE_USUARIO = ? OR C.CORREO_CLIENTE = ?) AND U.ESTADO = 1 LIMIT 1");
+        $stmt = $pdo->prepare("SELECT U.ID_USUARIO, U.NOMBRE_USUARIO, U.PASSWORD_HASH, U.EMAIL_VERIFICADO, U.VERSION_SESION, U.ROL, U.ID_CLIENTE, U.FOTO_PERFIL, C.NOMBRE_CLIENTE, C.CORREO_CLIENTE, C.RFC_CLIENTE, C.CONTACTO_CLIENTE, C.DIRECCION_CLIENTE FROM USUARIOS U LEFT JOIN CLIENTES C ON C.ID_CLIENTE = U.ID_CLIENTE WHERE (U.NOMBRE_USUARIO = ? OR C.CORREO_CLIENTE = ?) AND U.ESTADO = 1 LIMIT 1");
         $stmt->execute([$usuarioLogin, $usuarioLogin]);
         $user = $stmt->fetch();
         $exito = $user && password_verify($passwordLogin, (string)$user['PASSWORD_HASH']);
@@ -1596,6 +1663,7 @@ try {
         }
         session_regenerate_id(true);
         $_SESSION['user_id'] = (int)$user['ID_USUARIO'];
+        $_SESSION['version_sesion'] = (int)$user['VERSION_SESION'];
         $_SESSION['role'] = $user['ROL'];
         $_SESSION['username'] = $user['NOMBRE_USUARIO'];
         rotarCsrfToken();
@@ -1637,6 +1705,7 @@ try {
         if (preg_match('/[A-ZÁÉÍÓÚÜÑ]/u', $password) !== 1 || preg_match('/[0-9]/', $password) !== 1) {
             responder(422, ['error' => 'La contraseña debe incluir al menos una mayúscula y un número.']);
         }
+        urlBaseSitioRequerida($config, 'El registro no está disponible. Configura una URL canónica segura en mail.url_base o stripe.url_base.');
         $ip = ipCliente();
         verificarRecaptcha($config, $captchaToken, $ip);
         $emailHash = hash('sha256', $email);
@@ -1877,6 +1946,7 @@ try {
         if ($nuevoCorreo === $correoActual) {
             responder(422, ['error' => 'Ese ya es tu correo electrónico actual.']);
         }
+        $urlBase = urlBaseSitioRequerida($config, 'El cambio de correo no está disponible. Configura una URL canónica segura en mail.url_base o stripe.url_base.');
         $userId = (int)$user['ID_USUARIO'];
         $clienteId = (int)($user['ID_CLIENTE'] ?? 0);
         $ip = ipCliente();
@@ -1924,7 +1994,7 @@ try {
             throw $e;
         }
 
-        $enlace = urlBaseSitio($config) . '/index.html?cambiar-correo=1&token=' . rawurlencode($token);
+        $enlace = $urlBase . '/index.html?cambiar-correo=1&token=' . rawurlencode($token);
         $nombre = trim((string)(($user['NOMBRE_CLIENTE'] ?? '') ?: ($user['NOMBRE_USUARIO'] ?? ''))) ?: 'cliente';
         $cuerpo = '<p style="margin:0 0 14px;font-size:15px;line-height:1.6;color:#3f3f46;">Hola ' . escaparCorreo($nombre) . ',</p>'
             . '<p style="margin:0 0 14px;font-size:15px;line-height:1.6;color:#3f3f46;">Solicitaste cambiar el correo de acceso de tu cuenta Capri de <strong>' . escaparCorreo($correoActual) . '</strong> a <strong>' . escaparCorreo($nuevoCorreo) . '</strong>.</p>'
@@ -2054,7 +2124,10 @@ try {
         if ($hash === '' || !password_verify($actual, $hash)) {
             responder(401, ['error' => 'La contraseña actual no es correcta.']);
         }
-        $pdo->prepare('UPDATE USUARIOS SET PASSWORD_HASH = ? WHERE ID_USUARIO = ?')->execute([password_hash($nueva, PASSWORD_DEFAULT), (int)$user['ID_USUARIO']]);
+        $pdo->prepare('UPDATE USUARIOS SET PASSWORD_HASH = ?, VERSION_SESION = VERSION_SESION + 1 WHERE ID_USUARIO = ?')->execute([password_hash($nueva, PASSWORD_DEFAULT), (int)$user['ID_USUARIO']]);
+        $version = $pdo->prepare('SELECT VERSION_SESION FROM USUARIOS WHERE ID_USUARIO = ? LIMIT 1');
+        $version->execute([(int)$user['ID_USUARIO']]);
+        $_SESSION['version_sesion'] = (int)$version->fetchColumn();
         session_regenerate_id(true);
         rotarCsrfToken();
         responder(200, ['ok' => true, 'csrfToken' => csrfToken()]);
@@ -2066,6 +2139,7 @@ try {
         if ($email === '' || !filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($email) > 100) {
             responder(422, ['error' => 'Escribe un correo electrónico válido.']);
         }
+        urlBaseSitioRequerida($config, 'La recuperación no está disponible. Configura una URL canónica segura en mail.url_base o stripe.url_base.');
         $ip = ipCliente();
         try {
             $porIp = $pdo->prepare('SELECT COUNT(*) FROM RECUPERACION_PASSWORD WHERE IP_SOLICITUD = ? AND FECHA_CREACION >= (NOW() - INTERVAL 15 MINUTE)');
@@ -2146,7 +2220,7 @@ try {
                 responder(422, ['error' => 'El enlace de recuperación no es válido o ya expiró. Solicita uno nuevo.']);
             }
             $userId = (int)$registro['ID_USUARIO'];
-            $actualizar = $pdo->prepare('UPDATE USUARIOS SET PASSWORD_HASH = ? WHERE ID_USUARIO = ? AND ESTADO = 1');
+            $actualizar = $pdo->prepare('UPDATE USUARIOS SET PASSWORD_HASH = ?, VERSION_SESION = VERSION_SESION + 1 WHERE ID_USUARIO = ? AND ESTADO = 1');
             $actualizar->execute([password_hash($password, PASSWORD_DEFAULT), $userId]);
             if ($actualizar->rowCount() !== 1) {
                 $pdo->rollBack();
@@ -2178,7 +2252,14 @@ try {
 
     // ---------- CATÁLOGOS ----------
     if ($method === 'GET' && $route === 'contenido-index') {
-        $stmt = $pdo->query('SELECT CLAVE, VALOR FROM CONTENIDO_INDEX');
+        $user = usuarioSesion($pdo);
+        $esAdmin = $user !== null && ($user['ROL'] ?? '') === 'ADMIN';
+        if ($esAdmin) {
+            $stmt = $pdo->query('SELECT CLAVE, VALOR FROM CONTENIDO_INDEX');
+        } else {
+            $stmt = $pdo->prepare('SELECT CLAVE, VALOR FROM CONTENIDO_INDEX WHERE CLAVE IN (?, ?, ?)');
+            $stmt->execute(['hero', 'mensajes', 'noticias']);
+        }
         $contenido = [];
         foreach ($stmt->fetchAll() as $fila) {
             $decodificado = json_decode((string)$fila['VALOR'], true);
@@ -2516,31 +2597,8 @@ try {
             responder(422, ['error' => 'El método de pago seleccionado no está disponible.']);
         }
 
-        $stripe = stripeConfig($config);
-        $pagoEnLinea = $stripe !== null;
-        $sesionPago = trim((string)($input['sesionPago'] ?? ''));
-        $sesionStripe = [];
-        $montoStripe = null;
-        if ($pagoEnLinea) {
-            if (!preg_match('/^cs_[A-Za-z0-9_]{5,240}$/', $sesionPago)) {
-                responder(402, ['error' => 'El pago debe confirmarse antes de generar el pedido.']);
-            }
-            try {
-                $sesionStripe = stripeSolicitud($stripe, 'GET', '/v1/checkout/sessions/' . rawurlencode($sesionPago));
-            } catch (Throwable $e) {
-                responder(502, ['error' => 'No se pudo verificar el pago con Stripe.']);
-            }
-            $paymentStatus = strtolower(trim((string)($sesionStripe['payment_status'] ?? '')));
-            if (!in_array($paymentStatus, ['paid', 'no_payment_required'], true)) {
-                responder(402, ['error' => 'El pago todavía no fue confirmado. El pedido no fue generado.']);
-            }
-            if (strtolower(trim((string)($sesionStripe['currency'] ?? ''))) !== strtolower($stripe['moneda'])) {
-                responder(402, ['error' => 'La moneda del pago no coincide con la compra.']);
-            }
-            $montoStripe = isset($sesionStripe['amount_total']) ? (int)$sesionStripe['amount_total'] : -1;
-            $duplicate = $pdo->prepare("SELECT ID_PAGO FROM PAGOS WHERE ID_SESION = ? LIMIT 1");
-            $duplicate->execute([$sesionPago]);
-            if ($duplicate->fetchColumn()) responder(409, ['error' => 'Este pago ya fue utilizado para generar un pedido.']);
+        if (array_key_exists('sesionPago', $input)) {
+            responder(410, ['error' => 'El flujo de pago cambió. Registra el pedido pendiente y después inicia el pago.']);
         }
 
         $pdo->beginTransaction();
@@ -2603,25 +2661,6 @@ try {
                 ];
             }
             $totalPedido = round($subtotal * 1.16, 2);
-            if ($pagoEnLinea) {
-                $montoPedido = (int)round($totalPedido * 100);
-                if ($montoStripe !== $montoPedido) {
-                    throw new DomainException('El monto pagado no coincide con el importe actual del pedido.');
-                }
-                descontarStockPedido($pdo, $orderId);
-                $pdo->prepare("UPDATE PEDIDOS SET ESTADO_PEDIDO = 'CONFIRMADO', FECHA_CONFIRMACION = NOW() WHERE ID_PEDIDO = ?")->execute([$orderId]);
-                $intentoPago = $sesionStripe['payment_intent'] ?? '';
-                if (is_array($intentoPago)) $intentoPago = $intentoPago['id'] ?? '';
-                $insertPago = $pdo->prepare("INSERT INTO PAGOS (ID_PEDIDO, PROVEEDOR, ID_SESION, ID_INTENTO_PAGO, ESTADO, MONTO, MONEDA, URL_PAGO, FECHA_PAGO, DETALLE)
-                    VALUES (?, 'STRIPE', ?, ?, 'PAGADO', ?, ?, NULL, NOW(), 'Pago confirmado por Stripe antes de generar el pedido')");
-                $insertPago->execute([
-                    $orderId,
-                    $sesionPago,
-                    $intentoPago !== '' ? substr((string)$intentoPago, 0, 255) : null,
-                    $totalPedido,
-                    strtoupper($stripe['moneda']),
-                ]);
-            }
             $pdo->commit();
         } catch (Throwable $e) {
             if ($pdo->inTransaction()) $pdo->rollBack();
@@ -2637,13 +2676,8 @@ try {
             'metodoPago' => $methodName, 'fechaEntrega' => $fechaEntrega ?: date('Y-m-d'),
             'observaciones' => $obs, 'subtotal' => round($subtotal, 2),
             'iva' => round($subtotal * .16, 2), 'total' => round($subtotal * 1.16, 2), 'facturado' => false,
-            'facturaId' => '', 'estado' => $pagoEnLinea ? 'CONFIRMADO' : 'PENDIENTE', 'items' => $pedidoItems,
+            'facturaId' => '', 'estado' => 'PENDIENTE', 'items' => $pedidoItems,
         ];
-        if ($pagoEnLinea) {
-            $pedidoRespuesta['pagoEstado'] = 'PAGADO';
-            $pedidoRespuesta['pagoProveedor'] = 'STRIPE';
-            $pedidoRespuesta['pagoFecha'] = date('Y-m-d H:i');
-        }
         try {
             enviarCorreoPedido($config, $pedidoRespuesta);
         } catch (Throwable $e) {
@@ -2790,87 +2824,7 @@ try {
     }
 
     if ($method === 'POST' && $route === 'pagos/stripe/precheckout') {
-        $input = obtenerJson();
-        $stripe = stripeConfig($config);
-        if (!$stripe) responder(503, ['error' => 'El pago en línea no está disponible por el momento.']);
-
-        $name = trim((string)($input['cliente'] ?? ''));
-        $email = strtolower(trim((string)($input['correo'] ?? '')));
-        $phone = trim((string)($input['telefono'] ?? ''));
-        $address = trim((string)($input['direccion'] ?? ''));
-        $methodName = trim((string)($input['metodoPago'] ?? ''));
-        $items = $input['items'] ?? [];
-        if ($name === '' || strlen($name) > 80 || !filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($email) > 100
-            || strlen($phone) > 20 || $address === '' || strlen($address) > 500
-            || !is_array($items) || count($items) === 0 || count($items) > 100) {
-            responder(422, ['error' => 'Revisa los datos del cliente y los productos antes de continuar al pago.']);
-        }
-        $tipoPagoStripe = tipoPagoStripe($methodName);
-        if ($tipoPagoStripe === null) responder(422, ['error' => 'Selecciona un método de pago válido.']);
-        if ($tipoPagoStripe === 'oxxo' && strtolower($stripe['moneda']) !== 'mxn') {
-            responder(409, ['error' => 'El pago en establecimientos autorizados solo está disponible en pesos mexicanos (MXN).']);
-        }
-
-        $subtotal = 0.0;
-        $vistos = [];
-        $nombres = [];
-        foreach ($items as $item) {
-            if (!is_array($item)) responder(422, ['error' => 'Hay un producto no válido en el carrito.']);
-            $productId = trim((string)($item['id'] ?? ''));
-            $quantity = filter_var($item['cant'] ?? null, FILTER_VALIDATE_INT);
-            if ($productId === '' || !$quantity || $quantity < 1 || $quantity > 10000) {
-                responder(422, ['error' => 'Hay una cantidad de producto no válida.']);
-            }
-            if (isset($vistos[$productId])) responder(422, ['error' => 'No se puede repetir el mismo producto en el carrito.']);
-            $vistos[$productId] = true;
-            $stmt = $pdo->prepare('SELECT NOMBRE_PRODUCTO, PRECIO_VENTA, STOCK FROM PRODUCTO WHERE ID_PRODUCTO = ? AND DISPONIBLE = 1 LIMIT 1');
-            $stmt->execute([$productId]);
-            $product = $stmt->fetch();
-            if (!$product) responder(409, ['error' => 'El producto ' . $productId . ' ya no está disponible.']);
-            if ((int)$product['STOCK'] < $quantity) responder(409, ['error' => 'Stock insuficiente para el producto ' . $productId . '.']);
-            $price = (float)$product['PRECIO_VENTA'];
-            $subtotal += $price * $quantity;
-            $nombres[] = (string)$product['NOMBRE_PRODUCTO'] . ' x' . $quantity;
-        }
-        $total = round($subtotal * 1.16, 2);
-        $montoCentavos = (int)round($total * 100);
-        if ($montoCentavos <= 0) responder(422, ['error' => 'El total del carrito no es válido para pago en línea.']);
-
-        try {
-            $urlBase = stripeUrlBase($stripe);
-            $parametrosStripe = [
-                'mode' => 'payment',
-                'payment_method_types[0]' => $tipoPagoStripe,
-                'locale' => 'es',
-                'success_url' => $urlBase . '/pages/carrito.html?pago=exito&sesion={CHECKOUT_SESSION_ID}',
-                'cancel_url' => $urlBase . '/pages/carrito.html?pago=cancelado',
-                'expires_at' => time() + ((int)$stripe['expiracion_minutos']) * 60,
-                'customer_email' => $email,
-                'line_items[0][quantity]' => 1,
-                'line_items[0][price_data][currency]' => strtolower($stripe['moneda']),
-                'line_items[0][price_data][unit_amount]' => $montoCentavos,
-                'line_items[0][price_data][product_data][name]' => 'Compra Capri',
-                'line_items[0][price_data][product_data][description]' => implode(', ', array_slice($nombres, 0, 20)),
-                'metadata[cliente]' => substr($name, 0, 80),
-                'metadata[correo]' => substr($email, 0, 100),
-                'metadata[metodo_pago]' => $methodName,
-                'metadata[pago_previo_pedido]' => '1',
-            ];
-            if ($tipoPagoStripe === 'oxxo') {
-                $parametrosStripe['payment_method_options[oxxo][expires_after_days]'] = (string)$stripe['oxxo_expira_dias'];
-            }
-            $sesionCreada = stripeSolicitud($stripe, 'POST', '/v1/checkout/sessions', $parametrosStripe,
-                'capri-pre-' . hash('sha256', $email . '|' . json_encode($items) . '|' . $montoCentavos));
-            $sesionId = trim((string)($sesionCreada['id'] ?? ''));
-            $urlPago = trim((string)($sesionCreada['url'] ?? ''));
-            if ($sesionId === '' || $urlPago === '' || !preg_match('/^https:\\/\\//i', $urlPago)) {
-                responder(502, ['error' => 'Stripe no devolvió una sesión de pago válida.']);
-            }
-            responder(200, ['sessionId' => $sesionId, 'url' => $urlPago, 'total' => $total]);
-        } catch (Throwable $e) {
-            error_log('[Capri API] No se pudo crear el precheckout Stripe: ' . $e->getMessage());
-            responder(502, ['error' => 'No se pudo iniciar el pago seguro. Inténtalo nuevamente.']);
-        }
+        responder(410, ['error' => 'El flujo de pago cambió. Registra el pedido antes de iniciar el pago y recarga la página.']);
     }
 
     if ($method === 'POST' && $route === 'pagos/stripe/checkout') {

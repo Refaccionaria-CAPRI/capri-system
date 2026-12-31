@@ -14,3 +14,7 @@
 <FilesMatch "^config\.local\.php$">
   Require all denied
 </FilesMatch>
+
+<Files "dashboard.html">
+  Require all denied
+</Files>
